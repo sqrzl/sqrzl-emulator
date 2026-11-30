@@ -24,7 +24,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.96"
+rust-version = "1.97"
 license = "Apache-2.0"
 repository = "https://github.com/sqrzl/sqrzl-emulator"
 
@@ -50,7 +50,7 @@ md5 = "0.8"
 mime_guess = "2"
 quick-xml = "0.42.0"
 rand = "0.10.3"
-redb = "=4.6.0"
+midge = { package = "cntryl-midge", version = "=0.7.0", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 rmcp = { version = "=3.11.0", features = ["transport-streamable-http-server"] }
 rsa = { version = "0.10.0", features = ["getrandom", "pkcs1v15"] }

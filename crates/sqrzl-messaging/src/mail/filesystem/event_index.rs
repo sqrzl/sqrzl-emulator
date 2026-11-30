@@ -1,28 +1,43 @@
 //! Transactional SES intent ownership and secondary indexes with bounded page reads.
 use super::{
-    fs, io_err, ses_event_bytes, ses_event_records, validate_segment, Digest, Error,
-    FilesystemMailStore, Mutex, Path, PathBuf, Result, SesEventRecord, Sha256, SES_EVENTS_DIR,
+    fs, io_err, ses_event_bytes, validate_segment, Digest, Error, FilesystemMailStore, Mutex,
+    PathBuf, Result, SesEventRecord, Sha256, SES_EVENTS_DIR,
 };
 use crate::mail::ses_events::{EventCursor, SesEventPage};
-use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
+use midge::{
+    Bytes, Engine, MemoryBudget, OpenOptions, Query, Transaction, TransactionMode, WriteOptions,
+};
 use std::collections::HashMap;
-use std::ops::Bound;
 use std::sync::{Arc, OnceLock, Weak};
 
-const RECORDS: TableDefinition<&str, &[u8]> = TableDefinition::new("events_v1");
-const ORDER: TableDefinition<&str, &str> = TableDefinition::new("event_order_v1");
-const MESSAGES: TableDefinition<&str, &str> = TableDefinition::new("message_order_v1");
-const SCHEMA: TableDefinition<&str, u64> = TableDefinition::new("schema");
+const RECORDS: &str = "record/";
+const RECORD_TAILS: &str = "tail/";
+const ORDER: &str = "order/";
+const MESSAGES: &str = "message/";
 const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
+// Leave room for keys and framing in both the log and table entries.
+const RECORD_PART_BYTES: usize = MAX_RECORD_BYTES / 2;
 const PAGE_BYTES: usize = 8 * 1024 * 1024;
 type Databases = Mutex<HashMap<PathBuf, Weak<EventIndex>>>;
 static DATABASES: OnceLock<Databases> = OnceLock::new();
 
 pub(super) struct EventIndex {
-    database: Database,
+    database: Engine,
+    writer: Mutex<()>,
+    #[cfg(test)]
+    root: PathBuf,
 }
+impl Drop for EventIndex {
+    fn drop(&mut self) {
+        if let Err(failure) = self.database.shutdown(std::time::Duration::from_secs(5)) {
+            tracing::warn!(%failure, "failed to close SES event index");
+        }
+    }
+}
+
 fn error(error: impl std::fmt::Display) -> Error {
-    Error::InternalError(format!("SES event index: {error}"))
+    tracing::warn!(detail = %error, "SES event storage operation failed");
+    Error::InternalError("SES event storage operation failed".into())
 }
 fn order_key(event: &SesEventRecord) -> String {
     format!(
@@ -38,127 +53,24 @@ fn message_key(event: &SesEventRecord) -> String {
     message_prefix(&event.message_id) + &order_key(event)
 }
 
-#[cfg(not(test))]
-fn open_database(root: &Path) -> Result<Database> {
-    Database::builder()
-        .set_cache_size(8 * 1024 * 1024)
-        .create(root.join(".ses-events-v1.redb"))
-        .map_err(error)
-}
-#[cfg(test)]
-fn open_database(root: &Path) -> Result<Database> {
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(root.join(".ses-events-v1.redb"))
-        .map_err(error)?;
-    let backend = FailingBackend {
-        inner: redb::backends::FileBackend::new(file).map_err(error)?,
-        fail_path: root.join(".ses-writes-fail"),
+fn payload(tx: &Transaction, id: &[u8]) -> Result<Option<Bytes>> {
+    let key = [RECORDS.as_bytes(), id].concat();
+    let Some(head) = tx.get(&key).map_err(error)? else {
+        return Ok(None);
     };
-    Database::builder()
-        .set_cache_size(8 * 1024 * 1024)
-        .create_with_backend(backend)
-        .map_err(error)
-}
-#[cfg(test)]
-#[derive(Debug)]
-struct FailingBackend {
-    inner: redb::backends::FileBackend,
-    fail_path: PathBuf,
-}
-#[cfg(test)]
-impl FailingBackend {
-    fn write_allowed(&self) -> std::io::Result<()> {
-        if self.fail_path.is_file() {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::StorageFull,
-                "injected SES index persistence failure",
-            ))
-        } else {
-            Ok(())
+    if head.len() == RECORD_PART_BYTES {
+        let tail_key = [RECORD_TAILS.as_bytes(), id].concat();
+        if let Some(tail) = tx.get(&tail_key).map_err(error)? {
+            return Ok(Some([head.as_ref(), tail.as_ref()].concat().into()));
         }
     }
-}
-#[cfg(test)]
-impl redb::StorageBackend for FailingBackend {
-    fn len(&self) -> std::io::Result<u64> {
-        self.inner.len()
-    }
-    fn read(&self, offset: u64, out: &mut [u8]) -> std::io::Result<()> {
-        self.inner.read(offset, out)
-    }
-    fn set_len(&self, length: u64) -> std::io::Result<()> {
-        self.write_allowed()?;
-        self.inner.set_len(length)
-    }
-    fn sync_data(&self) -> std::io::Result<()> {
-        self.write_allowed()?;
-        self.inner.sync_data()
-    }
-    fn write(&self, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
-        self.write_allowed()?;
-        self.inner.write(offset, bytes)
-    }
-    fn close(&self) -> std::io::Result<()> {
-        self.inner.close()
-    }
-    fn try_lock_range(
-        &self,
-        start: Bound<u64>,
-        end: Bound<u64>,
-    ) -> std::result::Result<bool, redb::BackendError> {
-        self.inner.try_lock_range(start, end)
-    }
-    fn try_lock_shared_range(
-        &self,
-        start: Bound<u64>,
-        end: Bound<u64>,
-    ) -> std::result::Result<bool, redb::BackendError> {
-        self.inner.try_lock_shared_range(start, end)
-    }
-    fn lock_range(
-        &self,
-        start: Bound<u64>,
-        end: Bound<u64>,
-    ) -> std::result::Result<(), redb::BackendError> {
-        self.inner.lock_range(start, end)
-    }
-    fn lock_shared_range(
-        &self,
-        start: Bound<u64>,
-        end: Bound<u64>,
-    ) -> std::result::Result<(), redb::BackendError> {
-        self.inner.lock_shared_range(start, end)
-    }
-    fn unlock_range(
-        &self,
-        start: Bound<u64>,
-        end: Bound<u64>,
-    ) -> std::result::Result<(), redb::BackendError> {
-        self.inner.unlock_range(start, end)
-    }
-    fn query_lock_range(
-        &self,
-        start: Bound<u64>,
-        end: Bound<u64>,
-    ) -> std::result::Result<bool, redb::BackendError> {
-        self.inner.query_lock_range(start, end)
-    }
+    Ok(Some(head))
 }
 
 impl FilesystemMailStore {
     pub(super) fn event_index(&self) -> Result<Arc<EventIndex>> {
         if let Some(index) = self.event_index.get() {
             return Ok(index.clone());
-        }
-        // A malformed legacy directory remains a visible persistence failure.
-        match fs::read_dir(self.root.join(SES_EVENTS_DIR)) {
-            Ok(_) => {}
-            Err(failure) if failure.kind() == std::io::ErrorKind::NotFound => {}
-            Err(failure) => return Err(io_err(&failure)),
         }
         let root = fs::canonicalize(&self.root).map_err(|failure| io_err(&failure))?;
         let mut databases = DATABASES
@@ -169,9 +81,17 @@ impl FilesystemMailStore {
         let index = if let Some(index) = databases.get(&root).and_then(Weak::upgrade) {
             index
         } else {
-            let database = open_database(&root)?;
-            let index = Arc::new(EventIndex { database });
-            index.initialize(&root)?;
+            let options = OpenOptions::local(root.join(SES_EVENTS_DIR))
+                .memory_budget(MemoryBudget::Bytes(320 * 1024 * 1024))
+                .transaction_memory_pool_size(MAX_RECORD_BYTES + PAGE_BYTES)
+                .build()
+                .map_err(error)?;
+            let index = Arc::new(EventIndex {
+                database: Engine::open(options).map_err(error)?,
+                writer: Mutex::new(()),
+                #[cfg(test)]
+                root: root.clone(),
+            });
             fs::File::open(&root)
                 .and_then(|file| file.sync_all())
                 .map_err(|failure| io_err(&failure))?;
@@ -184,103 +104,84 @@ impl FilesystemMailStore {
 }
 
 impl EventIndex {
-    fn initialize(&self, root: &Path) -> Result<()> {
-        let write = self.database.begin_write().map_err(error)?;
-        let imported = {
-            write.open_table(RECORDS).map_err(error)?;
-            write.open_table(ORDER).map_err(error)?;
-            write.open_table(MESSAGES).map_err(error)?;
-            let schema = write.open_table(SCHEMA).map_err(error)?;
-            let imported = schema
-                .get("legacy_import_complete")
-                .map_err(error)?
-                .is_some();
-            imported
-        };
-        write.commit().map_err(error)?;
-        if imported {
-            return Ok(());
-        }
-        // Legacy import is resumable and streams one payload at a time. Existing
-        // database records win after an interrupted import, including completed callbacks.
-        for event in ses_event_records(root)? {
-            self.put(&event?, true)?;
-        }
-        let write = self.database.begin_write().map_err(error)?;
-        {
-            write
-                .open_table(SCHEMA)
-                .map_err(error)?
-                .insert("legacy_import_complete", 1)
-                .map_err(error)?;
-        }
-        write.commit().map_err(error)
+    fn transaction(&self, mode: TransactionMode) -> Result<Transaction> {
+        let family = self
+            .database
+            .get_column_family("default")
+            .ok_or_else(|| error("missing default column family"))?;
+        self.database.begin_tx(family.id(), mode).map_err(error)
     }
+
     pub(super) fn check_ready(&self) -> Result<()> {
-        let read = self.database.begin_read().map_err(error)?;
-        read.open_table(RECORDS).map_err(error)?;
-        read.open_table(ORDER).map_err(error)?;
-        read.open_table(MESSAGES).map_err(error)?;
+        self.transaction(TransactionMode::ReadOnly)?;
         Ok(())
     }
+
     pub(super) fn get(&self, id: &str) -> Result<SesEventRecord> {
-        let read = self.database.begin_read().map_err(error)?;
-        let table = read.open_table(RECORDS).map_err(error)?;
-        let bytes = table
-            .get(id)
-            .map_err(error)?
-            .ok_or(Error::MessageNotFound)?;
-        serde_json::from_slice(bytes.value()).map_err(error)
+        let read = self.transaction(TransactionMode::ReadOnly)?;
+        let bytes = payload(&read, id.as_bytes())?.ok_or(Error::MessageNotFound)?;
+        serde_json::from_slice(&bytes).map_err(error)
     }
+
     pub(super) fn put(
         &self,
         event: &SesEventRecord,
         create_only: bool,
     ) -> Result<Option<SesEventRecord>> {
         validate_segment(&event.event_id)?;
-        let bytes = ses_event_bytes(event)?;
+        let mut bytes = ses_event_bytes(event)?;
         if bytes.len() > MAX_RECORD_BYTES {
             return Err(Error::CaptureTooLarge);
         }
-        let mut write = self.database.begin_write().map_err(error)?;
-        write
-            .set_durability(redb::Durability::Immediate)
-            .map_err(error)?;
-        let prior: Option<SesEventRecord> = {
-            let table = write.open_table(RECORDS).map_err(error)?;
-            let prior = table
-                .get(event.event_id.as_str())
-                .map_err(error)?
-                .map(|bytes| serde_json::from_slice(bytes.value()).map_err(error))
-                .transpose()?;
-            prior
-        };
+        let _writer = self.writer.lock().map_err(error)?;
+        let mut write = self.transaction(TransactionMode::ReadWrite)?;
+        let key = format!("{RECORDS}{}", event.event_id).into_bytes();
+        let prior_payload = payload(&write, event.event_id.as_bytes())?;
+        let prior: Option<SesEventRecord> = prior_payload
+            .as_ref()
+            .map(|bytes| serde_json::from_slice(bytes).map_err(error))
+            .transpose()?;
         if create_only && prior.is_some() {
             return Ok(prior);
         }
-        {
-            let mut records = write.open_table(RECORDS).map_err(error)?;
-            records
-                .insert(event.event_id.as_str(), bytes.as_slice())
+        if let Some(prior) = prior {
+            write
+                .delete(format!("{ORDER}{}", order_key(&prior)).into_bytes())
                 .map_err(error)?;
-            let mut order = write.open_table(ORDER).map_err(error)?;
-            let mut messages = write.open_table(MESSAGES).map_err(error)?;
-            if let Some(prior) = prior {
-                order.remove(order_key(&prior).as_str()).map_err(error)?;
-                messages
-                    .remove(message_key(&prior).as_str())
-                    .map_err(error)?;
-            }
-            order
-                .insert(order_key(event).as_str(), event.event_id.as_str())
-                .map_err(error)?;
-            messages
-                .insert(message_key(event).as_str(), event.event_id.as_str())
+            write
+                .delete(format!("{MESSAGES}{}", message_key(&prior)).into_bytes())
                 .map_err(error)?;
         }
+        let tail_key = format!("{RECORD_TAILS}{}", event.event_id).into_bytes();
+        if bytes.len() > RECORD_PART_BYTES {
+            let tail = bytes.split_off(RECORD_PART_BYTES);
+            write.put(tail_key, tail, None).map_err(error)?;
+        } else if prior_payload.is_some_and(|payload| payload.len() > RECORD_PART_BYTES) {
+            write.delete(tail_key).map_err(error)?;
+        }
+        write.put(key, bytes, None).map_err(error)?;
+        write
+            .put(
+                format!("{ORDER}{}", order_key(event)).into_bytes(),
+                event.event_id.as_bytes().to_vec(),
+                None,
+            )
+            .map_err(error)?;
+        write
+            .put(
+                format!("{MESSAGES}{}", message_key(event)).into_bytes(),
+                event.event_id.as_bytes().to_vec(),
+                None,
+            )
+            .map_err(error)?;
         #[cfg(test)]
-        crash_point("before_commit");
-        write.commit().map_err(error)?;
+        {
+            if self.root.join(".ses-writes-fail").is_file() {
+                return Err(error("injected SES index persistence failure"));
+            }
+            crash_point("before_commit");
+        }
+        write.commit(WriteOptions::sync()).map_err(error)?;
         #[cfg(test)]
         crash_point("after_commit");
         Ok(None)
@@ -308,60 +209,39 @@ impl EventIndex {
                 "SES event cursor does not match message filter".into(),
             ));
         }
-        let prefix = message_id.map(message_prefix).unwrap_or_default();
-        let start = cursor.as_ref().map_or_else(
-            || prefix.clone(),
-            |cursor| {
-                format!(
-                    "{}{}/{}",
-                    prefix,
-                    cursor.created_at.format("%Y%m%dT%H%M%S%.9fZ"),
-                    cursor.event_id
-                )
-            },
+        let prefix = message_id.map_or_else(
+            || ORDER.to_owned(),
+            |id| format!("{MESSAGES}{}", message_prefix(id)),
         );
-        let end = format!("{prefix}~");
-        let lower = if cursor.is_some() {
-            Bound::Excluded(start.as_str())
-        } else {
-            Bound::Included(start.as_str())
-        };
-        let upper = if message_id.is_some() {
-            Bound::Excluded(end.as_str())
-        } else {
-            Bound::Unbounded
-        };
-        let read = self.database.begin_read().map_err(error)?;
-        let index = read
-            .open_table(if message_id.is_some() {
-                MESSAGES
-            } else {
-                ORDER
-            })
-            .map_err(error)?;
-        let records = read.open_table(RECORDS).map_err(error)?;
+        let mut query = Query::new().prefix(prefix.clone().into()).limit(limit + 1);
+        if let Some(cursor) = cursor {
+            let start = format!(
+                "{}{}/{}\0",
+                prefix,
+                cursor.created_at.format("%Y%m%dT%H%M%S%.9fZ"),
+                cursor.event_id
+            );
+            query = query.start_key(start.into());
+        }
+        let read = self.transaction(TransactionMode::ReadOnly)?;
         let mut items = Vec::new();
         let mut bytes = 0;
         let mut more = false;
-        for row in index
-            .range::<&str>((lower, upper))
-            .map_err(error)?
-            .take(limit + 1)
-        {
+        for row in read.scan(&query).map_err(error)? {
             let (_, id) = row.map_err(error)?;
             if items.len() == limit {
                 more = true;
                 break;
             }
-            let payload = records.get(id.value()).map_err(error)?.ok_or_else(|| {
+            let payload = payload(&read, &id)?.ok_or_else(|| {
                 Error::InternalError("SES index references a missing event".into())
             })?;
-            if !items.is_empty() && bytes + payload.value().len() > PAGE_BYTES {
+            if !items.is_empty() && bytes + payload.len() > PAGE_BYTES {
                 more = true;
                 break;
             }
-            bytes += payload.value().len();
-            let event: SesEventRecord = serde_json::from_slice(payload.value()).map_err(error)?;
+            bytes += payload.len();
+            let event: SesEventRecord = serde_json::from_slice(&payload).map_err(error)?;
             if message_id.is_some_and(|id| id != event.message_id) {
                 return Err(Error::InternalError(
                     "SES message index identity mismatch".into(),
@@ -388,26 +268,22 @@ impl EventIndex {
     }
     #[cfg(test)]
     pub(super) fn remove_for_test(&self, id: &str) -> Result<()> {
+        let _writer = self.writer.lock().map_err(error)?;
         let event = self.get(id)?;
-        let write = self.database.begin_write().map_err(error)?;
-        {
-            write
-                .open_table(RECORDS)
-                .map_err(error)?
-                .remove(id)
-                .map_err(error)?;
-            write
-                .open_table(ORDER)
-                .map_err(error)?
-                .remove(order_key(&event).as_str())
-                .map_err(error)?;
-            write
-                .open_table(MESSAGES)
-                .map_err(error)?
-                .remove(message_key(&event).as_str())
-                .map_err(error)?;
-        }
-        write.commit().map_err(error)
+        let mut write = self.transaction(TransactionMode::ReadWrite)?;
+        write
+            .delete(format!("{RECORDS}{id}").into_bytes())
+            .map_err(error)?;
+        write
+            .delete(format!("{RECORD_TAILS}{id}").into_bytes())
+            .map_err(error)?;
+        write
+            .delete(format!("{ORDER}{}", order_key(&event)).into_bytes())
+            .map_err(error)?;
+        write
+            .delete(format!("{MESSAGES}{}", message_key(&event)).into_bytes())
+            .map_err(error)?;
+        write.commit(WriteOptions::sync()).map_err(error)
     }
 }
 #[cfg(test)]
@@ -468,41 +344,5 @@ mod tests {
             drop(recovered);
             fs::remove_dir_all(root).unwrap();
         }
-    }
-    #[test]
-    fn should_import_legacy_events_without_replacing_a_later_completed_record() {
-        // Arrange
-        let root = std::env::temp_dir().join(format!("sqrzl-ses-import-{}", uuid::Uuid::new_v4()));
-        let directory = root.join("_mail").join(SES_EVENTS_DIR);
-        fs::create_dir_all(&directory).unwrap();
-        let event = sample("legacy-event");
-        fs::write(
-            directory.join("legacy-event.json"),
-            ses_event_bytes(&event).unwrap(),
-        )
-        .unwrap();
-        // Act
-        let store = FilesystemMailStore::open(&root).unwrap();
-        let mut completed = store.get_ses_event("legacy-event").unwrap();
-        completed.state = crate::mail::ses_events::SesEventState::Completed;
-        store.record_ses_event(&completed).unwrap();
-        drop(store);
-        let reopened = FilesystemMailStore::open(&root).unwrap();
-        let stored = reopened.get_ses_event("legacy-event").unwrap();
-        // Assert
-        assert!(matches!(
-            stored.state,
-            crate::mail::ses_events::SesEventState::Completed
-        ));
-        assert_eq!(
-            reopened
-                .list_ses_event_page(Some("message"), None, 1)
-                .unwrap()
-                .items
-                .len(),
-            1
-        );
-        drop(reopened);
-        fs::remove_dir_all(root).unwrap();
     }
 }

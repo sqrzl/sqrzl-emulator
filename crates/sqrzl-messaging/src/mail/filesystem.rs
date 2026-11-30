@@ -37,7 +37,7 @@ const RAW_SUFFIX: &str = ".raw";
 const MAILBOX_METADATA: &str = ".mailbox";
 const MAILBOX_DIRECTORY_PREFIX: &str = "mbx-";
 // Dot-prefixed so mailbox listing never treats them as recipient mailboxes.
-const SES_EVENTS_DIR: &str = ".ses-events";
+pub(super) const SES_EVENTS_DIR: &str = ".ses-events-v2";
 const SES_DESTINATIONS_DIR: &str = ".ses-event-destinations";
 
 impl FilesystemMailStore {
@@ -58,14 +58,9 @@ impl FilesystemMailStore {
         store.upgrade_summary_index()?;
         if store
             .root
-            .join(".ses-events-v1.redb")
+            .join(SES_EVENTS_DIR)
             .try_exists()
             .map_err(|error| io_err(&error))?
-            || store
-                .root
-                .join(SES_EVENTS_DIR)
-                .try_exists()
-                .map_err(|error| io_err(&error))?
         {
             store.event_index()?;
         }
@@ -259,9 +254,9 @@ impl MailStore for FilesystemMailStore {
     fn check_ready(&self) -> Result<()> {
         std::fs::read_dir(&self.root).map_err(|error| Error::InternalError(error.to_string()))?;
         if let Some(index) = self.event_index.get() {
-            if !self.root.join(".ses-events-v1.redb").is_file() {
+            if !self.root.join(SES_EVENTS_DIR).is_dir() {
                 return Err(Error::InternalError(
-                    "SES event index file is missing".into(),
+                    "SES event index directory is missing".into(),
                 ));
             }
             index.check_ready()?;
@@ -569,31 +564,6 @@ impl MailStore for FilesystemMailStore {
         }
         Ok(events)
     }
-}
-
-fn ses_event_records(root: &Path) -> Result<impl Iterator<Item = Result<SesEventRecord>>> {
-    let entries = match fs::read_dir(root.join(SES_EVENTS_DIR)) {
-        Ok(entries) => Some(entries),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(io_err(&error)),
-    };
-    Ok(entries.into_iter().flatten().filter_map(|entry| {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => return Some(Err(io_err(&error))),
-        };
-        if entry.path().extension().and_then(std::ffi::OsStr::to_str) != Some("json") {
-            return None;
-        }
-        let bytes = match fs::read(entry.path()) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(error) => return Some(Err(io_err(&error))),
-        };
-        Some(
-            serde_json::from_slice(&bytes).map_err(|error| Error::InternalError(error.to_string())),
-        )
-    }))
 }
 
 fn mailbox_storage_key(mailbox: &str) -> String {
