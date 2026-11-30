@@ -971,7 +971,12 @@ mod tests {
                 updated_at: now,
             })
             .unwrap();
-        std::fs::write(root.join("_mail/.ses-events"), b"injected failure").unwrap();
+        std::fs::write(
+            root.join("_mail")
+                .join(crate::mail::filesystem::SES_EVENTS_DIR),
+            b"injected failure",
+        )
+        .unwrap();
 
         // Act
         let result = SesEventSimulator::new(store)

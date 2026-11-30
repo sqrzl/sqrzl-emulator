@@ -691,12 +691,10 @@ use up to 64 MiB. Mailbox index scans remain linear, and substring search may
 scan multiple batches. Explicit bulk library methods remain bulk operations.
 Existing mail is indexed once at startup, one payload at a time.
 
-SES event intent, payload and global/message indexes commit together in
-`.ses-events-v1.redb` with an 8 MiB database cache. Existing `.ses-events` JSON
-records migrate idempotently; retained JSON files are backups, and the database
-becomes authoritative. Back up the entire storage root while the emulator is
-stopped. Do not downgrade to a writer that only understands the legacy JSON
-archive. Event pages seek the selected index and decode only selected records.
+SES event history persists under the storage root. Event pages read only the
+selected records. Back up the entire storage root while the emulator is stopped.
+Upgrading from the previous SES event history format starts a fresh event history.
+Existing mail captures and event destinations remain available.
 
 The versioned [local-core-v1 certification policy](operation-certification.json)
 defines nine selected operation scopes. Exact-source CI produces their gate
