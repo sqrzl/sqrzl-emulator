@@ -5,10 +5,12 @@ use super::{
 };
 use crate::mail::ses_events::{EventCursor, SesEventPage};
 use midge::{
-    Bytes, Engine, MemoryBudget, OpenOptions, Query, Transaction, TransactionMode, WriteOptions,
+    Bytes, Engine, MemoryBudget, MidgeError, OpenOptions, Query, Transaction, TransactionMode,
+    WriteOptions,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 const RECORDS: &str = "record/";
 const RECORD_TAILS: &str = "tail/";
@@ -18,6 +20,8 @@ const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
 // Leave room for keys and framing in both the log and table entries.
 const RECORD_PART_BYTES: usize = MAX_RECORD_BYTES / 2;
 const PAGE_BYTES: usize = 8 * 1024 * 1024;
+const LEASE_TTL: Duration = Duration::from_secs(10);
+const LEASE_RECOVERY_TIMEOUT: Duration = Duration::from_secs(20);
 type Databases = Mutex<HashMap<PathBuf, Weak<EventIndex>>>;
 static DATABASES: OnceLock<Databases> = OnceLock::new();
 
@@ -84,10 +88,12 @@ impl FilesystemMailStore {
             let options = OpenOptions::local(root.join(SES_EVENTS_DIR))
                 .memory_budget(MemoryBudget::Bytes(320 * 1024 * 1024))
                 .transaction_memory_pool_size(MAX_RECORD_BYTES + PAGE_BYTES)
+                .lease_ttl(LEASE_TTL)
+                .lease_clock_skew_tolerance(Duration::from_secs(1))
                 .build()
                 .map_err(error)?;
             let index = Arc::new(EventIndex {
-                database: Engine::open(options).map_err(error)?,
+                database: open_engine(&options, LEASE_RECOVERY_TIMEOUT).map_err(error)?,
                 writer: Mutex::new(()),
                 #[cfg(test)]
                 root: root.clone(),
@@ -100,6 +106,21 @@ impl FilesystemMailStore {
         };
         let _ = self.event_index.set(index.clone());
         Ok(index)
+    }
+}
+
+fn open_engine(
+    options: &OpenOptions,
+    timeout: Duration,
+) -> std::result::Result<Engine, MidgeError> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match Engine::open(options.clone()) {
+            Err(MidgeError::LeaseHeld(_)) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            result => return result,
+        }
     }
 }
 
@@ -301,31 +322,6 @@ mod tests {
     fn sample(id: &str) -> SesEventRecord {
         serde_json::from_value(serde_json::json!({"event_id":id,"message_id":"message","event_type":"Delivery","created_at":Utc::now(),"state":"pending","record":{},"notification":{}})).unwrap()
     }
-    fn expire_crashed_process_lease(root: &std::path::Path) {
-        let database = root.join("_mail").join(SES_EVENTS_DIR);
-        let leader = database.join(".midge_leader");
-        let content = fs::read_to_string(&leader).unwrap();
-        let expired = content
-            .lines()
-            .filter(|line| !line.starts_with("checksum: "))
-            .map(|line| {
-                if line.starts_with("acquired_at: ") {
-                    "acquired_at: 1970-01-01T00:00:00Z".to_string()
-                } else {
-                    line.to_string()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        fs::write(leader, expired).unwrap();
-        match fs::remove_file(database.join(".midge_leader.lock")) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                panic!("failed to clear crashed Midge acquisition lock: {error}");
-            }
-        }
-    }
     #[test]
     #[ignore = "subprocess worker invoked by event index crash qualification"]
     fn should_exit_at_event_index_commit_boundary() {
@@ -351,7 +347,6 @@ mod tests {
                 .args(["--exact", "mail::filesystem::event_index::tests::should_exit_at_event_index_commit_boundary", "--ignored"])
                 .env("SQRZL_TEST_SES_INDEX_ROOT", &root).env("SQRZL_TEST_SES_INDEX_PHASE", phase)
                 .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
-            expire_crashed_process_lease(&root);
             let recovered = FilesystemMailStore::open(&root).unwrap();
             let page = recovered
                 .list_ses_event_page(Some("message"), None, 10)
