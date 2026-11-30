@@ -301,6 +301,31 @@ mod tests {
     fn sample(id: &str) -> SesEventRecord {
         serde_json::from_value(serde_json::json!({"event_id":id,"message_id":"message","event_type":"Delivery","created_at":Utc::now(),"state":"pending","record":{},"notification":{}})).unwrap()
     }
+    fn expire_crashed_process_lease(root: &std::path::Path) {
+        let database = root.join("_mail").join(SES_EVENTS_DIR);
+        let leader = database.join(".midge_leader");
+        let content = fs::read_to_string(&leader).unwrap();
+        let expired = content
+            .lines()
+            .filter(|line| !line.starts_with("checksum: "))
+            .map(|line| {
+                if line.starts_with("acquired_at: ") {
+                    "acquired_at: 1970-01-01T00:00:00Z".to_string()
+                } else {
+                    line.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(leader, expired).unwrap();
+        match fs::remove_file(database.join(".midge_leader.lock")) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                panic!("failed to clear crashed Midge acquisition lock: {error}");
+            }
+        }
+    }
     #[test]
     #[ignore = "subprocess worker invoked by event index crash qualification"]
     fn should_exit_at_event_index_commit_boundary() {
@@ -326,6 +351,7 @@ mod tests {
                 .args(["--exact", "mail::filesystem::event_index::tests::should_exit_at_event_index_commit_boundary", "--ignored"])
                 .env("SQRZL_TEST_SES_INDEX_ROOT", &root).env("SQRZL_TEST_SES_INDEX_PHASE", phase)
                 .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap();
+            expire_crashed_process_lease(&root);
             let recovered = FilesystemMailStore::open(&root).unwrap();
             let page = recovered
                 .list_ses_event_page(Some("message"), None, 10)

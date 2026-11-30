@@ -972,7 +972,8 @@ mod tests {
             })
             .unwrap();
         std::fs::write(
-            root.join("_mail").join(crate::mail::filesystem::SES_EVENTS_DIR),
+            root.join("_mail")
+                .join(crate::mail::filesystem::SES_EVENTS_DIR),
             b"injected failure",
         )
         .unwrap();
