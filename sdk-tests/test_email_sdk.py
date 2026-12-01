@@ -179,6 +179,8 @@ def test_ses_sdk_send(sqrzl_server):
                         "RawContent": b"SDK attachment",
                         "ContentType": "text/plain",
                         "ContentTransferEncoding": "BASE64",
+                        "ContentDisposition": "INLINE",
+                        "ContentId": "sdk-attachment",
                     }
                 ],
             }
@@ -355,6 +357,7 @@ def test_azure_communication_email_sdk_send(sqrzl_server):
         transport=LocalHttpTransport(),
     )
 
+    attachment_size = 6_000_000
     message = {
         "senderAddress": "sender@example.com",
         "recipients": {"to": [{"address": mailbox}]},
@@ -363,6 +366,13 @@ def test_azure_communication_email_sdk_send(sqrzl_server):
             "plainText": f"SDK ACS body for {subject}",
             "html": f"<p>SDK ACS body for {subject}</p>",
         },
+        "attachments": [
+            {
+                "name": "statement.pdf",
+                "contentType": "application/pdf",
+                "contentInBase64": base64.b64encode(bytes(attachment_size)).decode("ascii"),
+            }
+        ],
     }
 
     poller = client.begin_send(message)
@@ -372,6 +382,9 @@ def test_azure_communication_email_sdk_send(sqrzl_server):
     assert messages, f"no messages found for mailbox {mailbox}"
     detail = _get_mailbox_message(sqrzl_server, mailbox, messages[0]["message_id"])
     assert detail["subject"] == subject
+    assert detail["attachments"] == [
+        {"filename": "statement.pdf", "content_type": "application/pdf", "size": attachment_size}
+    ]
 
 
 def test_sendgrid_sdk_rejects_projected_capture_limit(sqrzl_server):

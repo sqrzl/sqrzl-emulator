@@ -5,7 +5,7 @@ use crate::capture::RepeatabilityRecord;
 use crate::error::Error;
 use crate::mail::model::{Address, Attachment, Message, SourceProtocol};
 use crate::mail::providers::MailAdapter;
-use crate::mail::{fan_out_with_id, MailStore, ALL_MAILBOX};
+use crate::mail::{MailStore, ALL_MAILBOX};
 use crate::server::{RequestExt as MailRequest, ResponseBuilder};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -624,13 +624,16 @@ impl MailAdapter for AcsEmailAdapter {
                     ))
                 }
             };
-            if let Err(error) = crate::mail::budget::check_messages(std::iter::once(&message), &[])
-            {
-                return Ok(Self::error_response(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "RequestBodyTooLarge",
-                    &error.to_string(),
-                ));
+            if message.attachments.is_empty() {
+                if let Err(error) =
+                    crate::mail::budget::check_messages(std::iter::once(&message), &[])
+                {
+                    return Ok(Self::error_response(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "RequestBodyTooLarge",
+                        &error.to_string(),
+                    ));
+                }
             }
             let operation_id = match req.header("operation-id") {
                 Some(value) if valid_uuid(value) => value.to_ascii_lowercase(),
@@ -691,23 +694,8 @@ impl MailAdapter for AcsEmailAdapter {
                     Value::String(repeatability.request_hash),
                 );
             }
-            if let Err(error) =
-                crate::mail::budget::check_messages(std::iter::once(&message), &records)
-            {
-                return Ok(Self::error_response(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "RequestBodyTooLarge",
-                    &error.to_string(),
-                ));
-            }
-            let captured = mail.capture_batch(&[(operation_id.clone(), message.clone())], &records);
-            let captured = match captured {
-                Ok(Some(mut batches)) => Ok(batches.remove(0)),
-                Ok(None) => fan_out_with_id(mail.as_ref(), &message, &operation_id),
-                Err(error) => Err(error),
-            };
-            let stored_messages = match captured {
-                Ok(stored_messages) => stored_messages,
+            let message_id = match mail.capture_provider_message(&operation_id, message, &records) {
+                Ok(message_id) => message_id,
                 Err(error @ (Error::CaptureTooLarge | Error::AttachmentCaptureTooLarge)) => {
                     return Ok(Self::error_response(
                         StatusCode::PAYLOAD_TOO_LARGE,
@@ -726,9 +714,6 @@ impl MailAdapter for AcsEmailAdapter {
                     ))
                 }
             };
-            let message_id = stored_messages
-                .first()
-                .map_or(operation_id, |stored| stored.message_id.clone());
             Ok(Self::accepted_response(&req, &message_id))
         })
     }

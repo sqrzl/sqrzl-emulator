@@ -33,6 +33,23 @@ pub struct FilesystemMailStore {
 
 type CaptureFiles = Vec<(PathBuf, Vec<u8>)>;
 
+fn capture_mailboxes(message: &Message) -> Result<Vec<String>> {
+    let mut mailboxes: Vec<_> = message
+        .recipients()
+        .into_iter()
+        .map(crate::mail::Address::mailbox_key)
+        .collect();
+    mailboxes.sort();
+    mailboxes.dedup();
+    if mailboxes.is_empty() {
+        return Err(Error::InvalidRequest(
+            "message has no recipients".to_string(),
+        ));
+    }
+    mailboxes.insert(0, ALL_MAILBOX.to_string());
+    Ok(mailboxes)
+}
+
 const RAW_SUFFIX: &str = ".raw";
 const MAILBOX_METADATA: &str = ".mailbox";
 const MAILBOX_DIRECTORY_PREFIX: &str = "mbx-";
@@ -278,21 +295,8 @@ impl MailStore for FilesystemMailStore {
         let mut files = Vec::new();
         let mut result = Vec::with_capacity(messages.len());
         for (message_id, message) in messages {
-            let mut targets = message
-                .recipients()
-                .into_iter()
-                .map(crate::mail::Address::mailbox_key)
-                .collect::<Vec<_>>();
-            targets.sort();
-            targets.dedup();
-            if targets.is_empty() {
-                return Err(Error::InvalidRequest(
-                    "message has no recipients".to_string(),
-                ));
-            }
-            targets.insert(0, ALL_MAILBOX.to_string());
             let mut copies = Vec::new();
-            for mailbox in targets {
+            for mailbox in capture_mailboxes(message)? {
                 let (stored, copy_files) =
                     self.prepare_copy(&mailbox, message_id, message.clone(), &id)?;
                 files.extend(copy_files);
@@ -309,6 +313,73 @@ impl MailStore for FilesystemMailStore {
         }
         capture::commit(&self.root, &id, &files)?;
         Ok(Some(result))
+    }
+
+    fn capture_provider_message(
+        &self,
+        message_id: &str,
+        mut message: Message,
+        records: &[RepeatabilityRecord],
+    ) -> Result<String> {
+        enum Contents {
+            Message(String),
+            Metadata(Vec<u8>),
+        }
+
+        if message.attachments.is_empty() || message.raw_mime.is_some() {
+            return super::capture_materialized_provider_message(
+                self, message_id, message, records,
+            );
+        }
+
+        let mailboxes = capture_mailboxes(&message)?;
+        super::budget::check_streamed_message(&message, &mailboxes, records)?;
+        let _guard = self
+            .capture_lock
+            .lock()
+            .map_err(|_| Error::InternalError("mail capture lock poisoned".to_string()))?;
+        let id = capture::new_transaction_id();
+        message.provider_metadata.insert(
+            TRANSACTION_METADATA.to_string(),
+            serde_json::Value::String(id.clone()),
+        );
+        let received_at = Utc::now();
+        let mut stored = StoredMessage {
+            message_id: message_id.to_string(),
+            mailbox: String::new(),
+            message,
+            delivery_status: DeliveryStatus::accepted(received_at),
+            received_at,
+        };
+        let mut files = Vec::with_capacity(mailboxes.len() * 3 + records.len());
+        for mailbox in mailboxes {
+            self.ensure_mailbox_dir(&mailbox)?;
+            let path = self.message_path(&mailbox, message_id)?;
+            stored.mailbox.clone_from(&mailbox);
+            files.push((path, Contents::Message(mailbox)));
+            files.extend(
+                self.summary_files(&stored)?
+                    .into_iter()
+                    .map(|(path, bytes)| (path, Contents::Metadata(bytes))),
+            );
+        }
+        for record in records {
+            let mut record = record.clone();
+            record.transaction_id.clone_from(&id);
+            let (path, bytes) = capture::record_file(&self.root, &record)?;
+            files.push((path, Contents::Metadata(bytes)));
+        }
+        capture::commit_files(&self.root, &id, &files, |file, contents| match contents {
+            Contents::Message(mailbox) => {
+                stored.mailbox.clone_from(mailbox);
+                let mut writer = std::io::BufWriter::new(file);
+                serde_json::to_writer(&mut writer, &stored)
+                    .map_err(|error| Error::InternalError(error.to_string()))?;
+                writer.flush().map_err(|error| io_err(&error))
+            }
+            Contents::Metadata(bytes) => file.write_all(bytes).map_err(|error| io_err(&error)),
+        })?;
+        Ok(stored.message_id)
     }
 
     fn get_repeatability_record(&self, key: &str) -> Result<Option<RepeatabilityRecord>> {

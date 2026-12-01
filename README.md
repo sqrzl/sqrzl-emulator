@@ -310,7 +310,7 @@ All provider APIs use the storage listener, normally
 | Amazon SNS | Endpoint URL `http://localhost:9000` | Supports direct `PhoneNumber` SMS `Publish` only. |
 | AWS SMS Voice v2 | Endpoint URL `http://localhost:9000` | Supports `SendTextMessage` and `SendMediaMessage`. |
 | ACS SMS | Connection-string endpoint `http://localhost:9000` | Supports one-to-many SMS and admin-driven Event Grid callbacks. |
-Mail sends also use the [local capture budgets](docs/messaging-capture-durability.md#capture-resource-limits), which can reject a request with many large recipient copies.
+Azure Email and SES v2 attachment sends stream each mailbox copy. Mail sends also use the [local capture budgets](docs/messaging-capture-durability.md#capture-resource-limits).
 
 ## Large object uploads
 
@@ -682,8 +682,8 @@ counters; cancelled/unclassified work has status class zero.
 Admission bounds active counts and encoded input reservations. Decoding,
 provider fanout, storage caches and OS page cache consume additional memory;
 use container memory/disk limits when a hard process boundary is required.
-There is no unbounded admission queue. Mail capture also applies projected
-allocation budgets of 64 MiB for message data and 320 MiB for attachment data.
+There is no unbounded admission queue. Materialized mail captures apply
+projected budgets of 64 MiB for message data and 320 MiB for attachment data.
 
 Admin mailbox pages use transaction-published metadata summaries, so listing or
 changing delivery state does not deserialize or rewrite attachments. Pages hold

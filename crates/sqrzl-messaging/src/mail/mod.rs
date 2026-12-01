@@ -102,6 +102,19 @@ pub trait MailStore: Send + Sync {
         Ok(None)
     }
 
+    /// Captures a mail send whose provider response needs only its message ID.
+    ///
+    /// # Errors
+    /// Returns a validation, admission, or persistence error.
+    fn capture_provider_message(
+        &self,
+        message_id: &str,
+        message: Message,
+        records: &[crate::capture::RepeatabilityRecord],
+    ) -> Result<String> {
+        capture_materialized_provider_message(self, message_id, message, records)
+    }
+
     /// Looks up an immutable, provider-scoped repeatability result.
     ///
     /// # Errors
@@ -314,6 +327,24 @@ pub fn generate_message_id() -> String {
 /// propagates the underlying store's error.
 pub fn fan_out<S: MailStore + ?Sized>(store: &S, message: &Message) -> Result<Vec<StoredMessage>> {
     fan_out_with_id(store, message, &generate_message_id())
+}
+
+fn capture_materialized_provider_message<S: MailStore + ?Sized>(
+    store: &S,
+    message_id: &str,
+    message: Message,
+    records: &[crate::capture::RepeatabilityRecord],
+) -> Result<String> {
+    budget::check_messages(std::iter::once(&message), records)?;
+    let messages = [(message_id.to_string(), message)];
+    let copies = match store.capture_batch(&messages, records)? {
+        Some(mut batches) => batches.remove(0),
+        None => fan_out_with_id(store, &messages[0].1, message_id)?,
+    };
+    Ok(copies.first().map_or_else(
+        || message_id.to_string(),
+        |stored| stored.message_id.clone(),
+    ))
 }
 
 /// Captures every message in one provider request. Durable backends publish
