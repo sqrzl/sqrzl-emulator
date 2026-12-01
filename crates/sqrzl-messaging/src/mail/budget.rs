@@ -1,8 +1,42 @@
 use crate::capture::budget::{json_bytes, CaptureBudget, ENVELOPE_BYTES};
 use crate::capture::RepeatabilityRecord;
-use crate::error::Result;
-use crate::mail::{Address, Message, ALL_MAILBOX};
+use crate::error::{Error, Result};
+use crate::mail::{Address, Attachment, Message, ALL_MAILBOX};
 use serde::Serialize;
+
+// Allows a provider-sized attachment with ordinary recipient fan-out while
+// bounding the decoded copies and the JSON retained for atomic publication.
+const MAX_ATTACHMENT_CAPTURE_BYTES: u64 = 320 * 1024 * 1024;
+
+#[derive(Default)]
+pub(crate) struct MailBudget {
+    message: CaptureBudget,
+    attachment_bytes: u64,
+}
+
+impl MailBudget {
+    fn charge_attachments(
+        &mut self,
+        attachments: &[Attachment],
+        decoded_copies: u64,
+        json_copies: u64,
+    ) -> Result<u64> {
+        let mut encoded_bytes = 0;
+        for attachment in attachments {
+            let len = attachment.content.len();
+            let encoded = base64::encoded_len(len, true).ok_or(Error::AttachmentCaptureTooLarge)?;
+            encoded_bytes += encoded as u64;
+            self.attachment_bytes = self
+                .attachment_bytes
+                .saturating_add((len as u64).saturating_mul(decoded_copies))
+                .saturating_add((encoded as u64).saturating_mul(json_copies));
+            if self.attachment_bytes > MAX_ATTACHMENT_CAPTURE_BYTES {
+                return Err(Error::AttachmentCaptureTooLarge);
+            }
+        }
+        Ok(encoded_bytes)
+    }
+}
 
 /// Measures retained summary fields without copying bodies or attachments.
 pub(crate) fn summary_bytes(
@@ -33,16 +67,20 @@ pub(crate) fn summary_bytes(
 }
 
 pub(crate) fn add_message(
-    budget: &mut CaptureBudget,
+    budget: &mut MailBudget,
     message: &impl Serialize,
+    attachments: &[Attachment],
     summary_bytes: u64,
     raw_bytes: u64,
     recipients: impl Iterator<Item = String>,
 ) -> Result<()> {
-    let bytes = json_bytes(message)?;
     let mut targets = recipients.collect::<Vec<_>>();
     targets.sort();
     targets.dedup();
+    let count = targets.len() as u64;
+    let encoded = budget.charge_attachments(attachments, 3 + count, 1 + count)?;
+    let bytes = json_bytes(message)? - encoded;
+    let budget = &mut budget.message;
     // Source payload, the batch request clone, and one transient prepared copy.
     budget.copies(bytes, 3)?;
     for target in targets
@@ -66,11 +104,12 @@ pub(crate) fn check_messages<'a>(
     messages: impl Iterator<Item = &'a Message>,
     records: &[RepeatabilityRecord],
 ) -> Result<()> {
-    let mut budget = CaptureBudget::default();
+    let mut budget = MailBudget::default();
     for message in messages {
         add_message(
             &mut budget,
             message,
+            &message.attachments,
             summary_bytes(
                 &message.from,
                 &message.to,
@@ -86,13 +125,15 @@ pub(crate) fn check_messages<'a>(
                 .map(crate::mail::Address::mailbox_key),
         )?;
     }
-    budget.records(records)
+    budget.message.records(records)
 }
 
 pub(crate) fn check_single_copy(message: &Message, mailbox: &str, id: &str) -> Result<()> {
-    let mut budget = CaptureBudget::default();
+    let mut budget = MailBudget::default();
+    let encoded = budget.charge_attachments(&message.attachments, 2, 1)?;
+    let budget = &mut budget.message;
     // Input message, prepared result and serialized JSON buffer.
-    budget.copies(json_bytes(message)?, 3)?;
+    budget.copies(json_bytes(message)? - encoded, 3)?;
     budget.copies(
         summary_bytes(
             &message.from,

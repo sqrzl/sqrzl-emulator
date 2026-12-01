@@ -73,6 +73,8 @@ pub enum Error {
 
     #[error("Projected materialized capture exceeds the local 64 MiB aggregate limit")]
     CaptureTooLarge,
+    #[error("Mail attachment capture exceeds the local 320 MiB aggregate limit")]
+    AttachmentCaptureTooLarge,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -82,7 +84,9 @@ impl Error {
     pub fn status_code(&self) -> http::StatusCode {
         match self {
             Error::PreconditionFailed => http::StatusCode::PRECONDITION_FAILED,
-            Error::CaptureTooLarge => http::StatusCode::PAYLOAD_TOO_LARGE,
+            Error::CaptureTooLarge | Error::AttachmentCaptureTooLarge => {
+                http::StatusCode::PAYLOAD_TOO_LARGE
+            }
             Error::BucketAlreadyExists | Error::BucketNotEmpty => http::StatusCode::CONFLICT,
             Error::BucketNotFound
             | Error::KeyNotFound
@@ -111,7 +115,7 @@ impl Error {
         match self {
             Error::BadDigest => "BadDigest",
             Error::PreconditionFailed => "PreconditionFailed",
-            Error::CaptureTooLarge => "RequestEntityTooLarge",
+            Error::CaptureTooLarge | Error::AttachmentCaptureTooLarge => "RequestEntityTooLarge",
             Error::BucketAlreadyExists => "BucketAlreadyExists",
             Error::BucketNotFound => "NoSuchBucket",
             Error::BucketNotEmpty => "BucketNotEmpty",

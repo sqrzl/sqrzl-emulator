@@ -942,7 +942,7 @@
           "sdk-tests/test_email_sdk.py::test_ses_sdk_tags_configuration_set_and_event_publishing"
         ],
         "limitations": [
-          "The accepted SES v2 SendEmail subset is Content.Simple with Destination, FromEmailAddress, ReplyToAddresses, subject/body charset metadata, up to 15 non-reserved custom headers, up to 50 validated unique EmailTags, and ConfigurationSetName. When SES_CONFIGURATION_SETS is set, unlisted configuration sets return NotFoundException; otherwise any valid name is accepted. Content.Raw, Content.Template, Simple attachments, feedback forwarding, tenant fields, and other top-level options are explicitly rejected. SigV4 is validated for the local endpoint, but IAM, identities, quotas, and every signing edge case are not certified.",
+          "The accepted SES v2 SendEmail subset is Content.Simple with Destination, FromEmailAddress, ReplyToAddresses, subject/body charset metadata, regular and inline attachments, up to 15 non-reserved custom headers, up to 50 validated unique EmailTags, and ConfigurationSetName. The 40 MB size check estimates the assembled MIME message, including attachment transfer encoding. When SES_CONFIGURATION_SETS is set, unlisted configuration sets return NotFoundException; otherwise any valid name is accepted. Content.Raw, Content.Template, feedback forwarding, tenant fields, and other top-level options are explicitly rejected. SigV4 is validated for the local endpoint, but IAM, identities, sending quotas, and every signing edge case are not certified.",
           "Event publishing is simulated through the admin API and MCP: Send, Delivery, Bounce, Complaint, Reject, DeliveryDelay, and Rendering Failure records carry the documented mail object (including caller EmailTags and ses:* tags) and per-type detail, are readable through /admin/v1/ses-events, and are posted as unsigned SNS Notification envelopes to allowlisted HTTP callbacks configured per configuration set. SNS subscription management, signing certificates, EventBridge, Firehose, CloudWatch, and automatic event timing are not modelled."
         ]
       }
@@ -8091,10 +8091,11 @@
         "path": "/v3/mail/send",
         "variant": "personalizations",
         "support_tier": "partial",
-        "boundary": "Typed recipients/content/attachments; local capture only; native delivery and management absent.",
+        "boundary": "Typed recipients, content and attachments. Request and estimated encoded email must each be less than 30 MB. Local capture only; native delivery and management absent.",
         "evidence_candidates": {
           "rust": [
             "interop_email::should_capture_sendgrid_send_and_fan_out_recipients",
+            "interop_email::should_enforce_sendgrid_encoded_message_size_across_attachments",
             "interop_email::should_reject_unsupported_mail_shapes_before_capture",
             "mail::tests::should_roll_back_every_personalization_when_a_batch_store_fails_after_writing",
             "mail::providers::tests::should_render_provider_shaped_incomplete_body_responses"
@@ -8127,10 +8128,11 @@
         "path": "/v2/email/outbound-emails",
         "variant": "Simple",
         "support_tier": "partial",
-        "boundary": "Selected Simple content, EmailTags, ConfigurationSetName, and SigV4; Raw, Template, attachments and unsupported options rejected.",
+        "boundary": "Selected Simple content, attachments, EmailTags, ConfigurationSetName, and SigV4. Estimated MIME message size up to 40 MB. Raw, Template and unsupported options rejected.",
         "evidence_candidates": {
           "rust": [
             "interop_email::should_capture_ses_send_with_signature_authorization",
+            "interop_email::should_enforce_ses_mime_size_using_the_selected_attachment_encoding",
             "interop_email::should_reject_unsupported_mail_shapes_before_capture",
             "mail::providers::tests::should_render_provider_shaped_incomplete_body_responses",
             "mail::providers::ses::tests::should_reject_invalid_or_duplicate_ses_email_tags",
@@ -8167,10 +8169,11 @@
         "path": "/emails:send?api-version={version}",
         "variant": "send",
         "support_tier": "partial",
-        "boundary": "Selected content/attachments and native HMAC; local capture and operation response.",
+        "boundary": "Selected content and attachments, native HMAC, and the default 10 MB encoded request limit. Local capture and operation response.",
         "evidence_candidates": {
           "rust": [
             "interop_email::should_capture_acs_send_with_recipients_and_attachments",
+            "interop_email::should_enforce_acs_encoded_request_size_at_the_inclusive_boundary",
             "interop_email::should_apply_acs_email_repeatability_without_overwriting_or_duplicate_capture",
             "interop_email::should_reject_unsupported_mail_shapes_before_capture",
             "mail::providers::tests::should_render_provider_shaped_incomplete_body_responses"
