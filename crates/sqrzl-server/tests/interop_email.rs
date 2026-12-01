@@ -245,6 +245,25 @@ async fn should_reject_unsupported_mail_shapes_before_capture() {
     let response = call_adapter(&adapters, mail.clone(), auth_disabled(), sendgrid).await;
     assert_eq!(response.status(), hyper::StatusCode::BAD_REQUEST);
 
+    let invalid_ses_attachment = request(
+        "POST",
+        "http://localhost/v2/email/outbound-emails",
+        &[("content-type", "application/json")],
+        br#"{"FromEmailAddress":"sender@example.com","Destination":{"ToAddresses":["alice@example.com"]},"Content":{"Simple":{"Subject":{"Data":"invalid attachment"},"Body":{"Text":{"Data":"hello"}},"Attachments":[{"FileName":"bad.bin","RawContent":"%%%"}]}}}"#,
+    );
+    let response = call_adapter(
+        &adapters,
+        mail.clone(),
+        auth_disabled(),
+        invalid_ses_attachment,
+    )
+    .await;
+    assert_eq!(response.status(), hyper::StatusCode::BAD_REQUEST);
+    assert_eq!(
+        response.headers()["x-amzn-errortype"],
+        "BadRequestException"
+    );
+
     let duplicate_sendgrid = request(
         "POST",
         "http://localhost/v3/mail/send",
@@ -296,6 +315,174 @@ async fn should_reject_unsupported_mail_shapes_before_capture() {
         .unwrap()
         .messages
         .is_empty());
+}
+
+async fn post_attachment_message(
+    mail: Arc<dyn MailStore>,
+    endpoint: &str,
+    body: Vec<u8>,
+) -> hyper::Response<Body> {
+    let request = hyper::Request::post(endpoint)
+        .header("content-type", "application/json")
+        .body(Full::new(Bytes::from(body)))
+        .unwrap();
+    call_adapter(
+        &MailAdapterRegistry::default(),
+        mail,
+        auth_disabled(),
+        request,
+    )
+    .await
+}
+
+const MIB: usize = 1024 * 1024;
+
+#[tokio::test]
+async fn should_enforce_sendgrid_encoded_message_size_across_attachments() {
+    // Arrange two attachments whose JSON fits under 30 MB in both requests.
+    let mail = temp_mail();
+    let endpoint = "http://localhost/v3/mail/send";
+    let payload = |part_size| {
+        let content = BASE64.encode(vec![0xff; part_size]);
+        serde_json::to_vec(&serde_json::json!({
+            "personalizations": [{"to":[{"email":"alice@example.com"}]}],
+            "from": {"email":"sender@example.com"},
+            "subject": "SendGrid boundary",
+            "content": [{"type":"text/plain","value":"hello"}],
+            "attachments": [
+                {"filename":"first.bin","content":&content},
+                {"filename":"second.bin","content":&content}
+            ]
+        }))
+        .unwrap()
+    };
+    let rejected_body = payload(11 * MIB);
+    assert!(rejected_body.len() < 30 * MIB);
+
+    // Act by sending messages on either side of the combined MIME size limit.
+    let rejected = post_attachment_message(mail.clone(), endpoint, rejected_body).await;
+    let accepted =
+        post_attachment_message(mail.clone(), endpoint, payload(11 * MIB - 64 * 1024)).await;
+
+    // Assert only the smaller encoded email was captured.
+    assert_eq!(rejected.status(), hyper::StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(body_text(rejected).await.contains("less than 30 MB"));
+    assert_eq!(accepted.status(), hyper::StatusCode::ACCEPTED);
+    let id = accepted.headers()["x-message-id"].to_str().unwrap();
+    let stored = mail.get_message("alice@example.com", id).unwrap();
+    assert_eq!(stored.message.attachments.len(), 2);
+    assert_eq!(
+        stored.message.attachments[0].content,
+        vec![0xff; 11 * MIB - 64 * 1024]
+    );
+    assert_eq!(
+        mail.list_message_summaries("alice@example.com", ListMessagesParams::default())
+            .unwrap()
+            .messages
+            .len(),
+        1
+    );
+    mail.delete_message("alice@example.com", id).unwrap();
+    mail.delete_message(sqrzl_emulator::mail::ALL_MAILBOX, id)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn should_enforce_acs_encoded_request_size_at_the_inclusive_boundary() {
+    // Arrange requests exactly at and one byte beyond the 10 MB limit.
+    let mail = temp_mail();
+    let endpoint = "http://localhost/emails:send?api-version=2025-09-01";
+    let part_size = 3 * MIB + 768 * 1024 - 1024;
+    let content = BASE64.encode(vec![0xff; part_size]);
+    let mut payload = serde_json::to_vec(&serde_json::json!({
+        "senderAddress": "sender@example.com",
+        "recipients": {"to":[{"address":"alice@example.com"}]},
+        "content": {"subject":"ACS boundary","plainText":"hello"},
+        "attachments": [
+            {"name":"first.bin","contentType":"application/octet-stream","contentInBase64":&content},
+            {"name":"inline.bin","contentType":"application/octet-stream","contentId":"inline","contentInBase64":&content}
+        ]
+    })).unwrap();
+    payload.resize(10 * MIB, b' ');
+    let mut rejected_body = payload.clone();
+    rejected_body.push(b' ');
+
+    // Act by submitting both attachment requests.
+    let rejected = post_attachment_message(mail.clone(), endpoint, rejected_body).await;
+    let accepted = post_attachment_message(mail.clone(), endpoint, payload).await;
+
+    // Assert the exact boundary is accepted and the extra byte is rejected.
+    assert_eq!(rejected.status(), hyper::StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(rejected.headers()["x-ms-error-code"], "RequestBodyTooLarge");
+    assert_eq!(accepted.status(), hyper::StatusCode::ACCEPTED);
+    let body: serde_json::Value = serde_json::from_str(&body_text(accepted).await).unwrap();
+    let id = body["id"].as_str().unwrap();
+    let stored = mail.get_message("alice@example.com", id).unwrap();
+    assert_eq!(
+        stored.message.attachments[1].content_id.as_deref(),
+        Some("inline")
+    );
+    assert_eq!(stored.message.attachments[1].content, vec![0xff; part_size]);
+    assert_eq!(
+        mail.list_message_summaries("alice@example.com", ListMessagesParams::default())
+            .unwrap()
+            .messages
+            .len(),
+        1
+    );
+    mail.delete_message("alice@example.com", id).unwrap();
+    mail.delete_message(sqrzl_emulator::mail::ALL_MAILBOX, id)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn should_enforce_ses_mime_size_using_the_selected_attachment_encoding() {
+    // Arrange two individually admissible attachments, with selectable MIME encoding.
+    let mail = temp_mail();
+    let endpoint = "http://localhost/v2/email/outbound-emails";
+    let part_size = 15 * MIB;
+    let mut line = vec![b'a'; 78];
+    line.extend_from_slice(b"\r\n");
+    let mut attachment_bytes = line.repeat(part_size.div_ceil(line.len()));
+    attachment_bytes.truncate(part_size);
+    let content = BASE64.encode(&attachment_bytes);
+    let payload = |transfer_encoding| {
+        serde_json::to_vec(&serde_json::json!({
+        "FromEmailAddress": "sender@example.com",
+        "Destination": {"ToAddresses":["alice@example.com"]},
+        "Content": {"Simple": {
+            "Subject": {"Data":"SES boundary"},
+            "Body": {"Text":{"Data":"hello"}},
+            "Attachments": [
+                {"FileName":"first.txt","RawContent":&content,"ContentTransferEncoding":"BASE64"},
+                {"FileName":"second.txt","RawContent":&content,"ContentTransferEncoding":transfer_encoding}
+            ]
+        }}
+    })).unwrap()
+    };
+    // Act by changing the wire encoding of one attachment.
+    let rejected = post_attachment_message(mail.clone(), endpoint, payload("BASE64")).await;
+    let accepted = post_attachment_message(mail.clone(), endpoint, payload("SEVEN_BIT")).await;
+
+    // Assert the combined encoded size determines which request was captured.
+    assert_eq!(rejected.status(), hyper::StatusCode::BAD_REQUEST);
+    assert_eq!(rejected.headers()["x-amzn-errortype"], "MessageRejected");
+    assert_eq!(accepted.status(), hyper::StatusCode::OK);
+    let body: serde_json::Value = serde_json::from_str(&body_text(accepted).await).unwrap();
+    let id = body["MessageId"].as_str().unwrap();
+    let stored = mail.get_message("alice@example.com", id).unwrap();
+    assert_eq!(stored.message.attachments.len(), 2);
+    assert_eq!(stored.message.attachments[1].content, attachment_bytes);
+    assert_eq!(
+        mail.list_message_summaries("alice@example.com", ListMessagesParams::default())
+            .unwrap()
+            .messages
+            .len(),
+        1
+    );
+    mail.delete_message("alice@example.com", id).unwrap();
+    mail.delete_message(sqrzl_emulator::mail::ALL_MAILBOX, id)
+        .unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

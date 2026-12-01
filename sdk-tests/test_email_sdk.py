@@ -173,6 +173,14 @@ def test_ses_sdk_send(sqrzl_server):
             "Simple": {
                 "Subject": {"Data": subject},
                 "Body": {"Text": {"Data": f"SDK SES body for {subject}"}},
+                "Attachments": [
+                    {
+                        "FileName": "sdk.txt",
+                        "RawContent": b"SDK attachment",
+                        "ContentType": "text/plain",
+                        "ContentTransferEncoding": "BASE64",
+                    }
+                ],
             }
         },
     )
@@ -183,6 +191,9 @@ def test_ses_sdk_send(sqrzl_server):
     assert messages, f"no messages found for mailbox {mailbox}"
     detail = _get_mailbox_message(sqrzl_server, mailbox, messages[0]["message_id"])
     assert detail["subject"] == subject
+    assert detail["attachments"] == [
+        {"filename": "sdk.txt", "content_type": "text/plain", "size": 14}
+    ]
 
 
 def test_ses_sdk_tags_configuration_set_and_event_publishing(sqrzl_server):

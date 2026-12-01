@@ -1,7 +1,8 @@
 use crate::auth::{AuthConfig, SigV4Config, SignatureVerifier};
 use crate::body::Body;
+use crate::error::Error;
 use crate::mail::model::{Address, Message, SourceProtocol};
-use crate::mail::providers::MailAdapter;
+use crate::mail::providers::{mime_size, MailAdapter};
 use crate::mail::{fan_out, MailStore};
 use crate::server::{RequestExt as MailRequest, ResponseBuilder};
 use hex::encode as hex_encode;
@@ -15,6 +16,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+mod attachments;
+
+const SES_MAX_MESSAGE_BYTES: usize = 40 * 1024 * 1024;
+
 pub struct SesEmailAdapter;
 
 /// Provider metadata key holding the caller's `EmailTags` as `[{Name, Value}]`.
@@ -27,9 +32,18 @@ pub const ENV_SES_CONFIGURATION_SETS: &str = "SES_CONFIGURATION_SETS";
 
 impl SesEmailAdapter {
     fn invalid_request_response(message: &str) -> Response<Body> {
-        ResponseBuilder::new(StatusCode::BAD_REQUEST)
-            .header("x-amzn-errortype", "BadRequestException")
-            .content_type("application/json")
+        Self::error_response(StatusCode::BAD_REQUEST, "BadRequestException", message)
+    }
+
+    fn error_response(status: StatusCode, code: &str, message: &str) -> Response<Body> {
+        let content_type = if status == StatusCode::PAYLOAD_TOO_LARGE {
+            "application/x-amz-json-1.1"
+        } else {
+            "application/json"
+        };
+        ResponseBuilder::new(status)
+            .header("x-amzn-errortype", code)
+            .content_type(content_type)
             .body(
                 serde_json::json!({
                     "message": message,
@@ -41,23 +55,13 @@ impl SesEmailAdapter {
     }
 
     fn not_found_response(message: &str) -> Response<Body> {
-        ResponseBuilder::new(StatusCode::NOT_FOUND)
-            .header("x-amzn-errortype", "NotFoundException")
-            .content_type("application/json")
-            .body(
-                serde_json::json!({
-                    "message": message,
-                })
-                .to_string()
-                .into_bytes(),
-            )
-            .build()
+        Self::error_response(StatusCode::NOT_FOUND, "NotFoundException", message)
     }
 
     // Validate the complete SES document before constructing a capturable
     // message; the linear shape mirrors the provider's nested JSON schema.
     #[allow(clippy::too_many_lines)]
-    fn parse_message(req: &MailRequest) -> Result<Message, String> {
+    fn parse_message(req: &MailRequest) -> Result<(Message, usize), String> {
         let payload = serde_json::from_slice::<Value>(&req.body)
             .map_err(|err| format!("invalid SES request body: {err}"))?;
         let payload = payload
@@ -119,9 +123,6 @@ impl SesEmailAdapter {
             .get("Simple")
             .and_then(Value::as_object)
             .ok_or_else(|| "Content.Simple is required".to_string())?;
-        if simple.contains_key("Attachments") {
-            return Err("SES Simple attachments are not supported by this emulator".to_string());
-        }
         reject_unsupported_fields(
             simple,
             &["Subject", "Body", "Headers", "Attachments"],
@@ -148,6 +149,19 @@ impl SesEmailAdapter {
         }
         let (body_text, text_charset) = body_text.unzip();
         let (body_html, html_charset) = body_html.unzip();
+        let (attachments, attachment_size) = attachments::parse(simple.get("Attachments"))?;
+        let size = attachment_size
+            + mime_size::message(
+                &subject,
+                std::iter::once(&from)
+                    .chain(&to)
+                    .chain(&cc)
+                    .chain(&bcc)
+                    .chain(&reply_to),
+                headers.iter(),
+                body_text.as_deref(),
+                body_html.as_deref(),
+            );
         if let Some(charset) = text_charset.flatten() {
             provider_metadata.insert("text_charset".to_string(), Value::String(charset));
         }
@@ -172,7 +186,7 @@ impl SesEmailAdapter {
             );
         }
 
-        Ok(Message {
+        let message = Message {
             source_protocol: SourceProtocol::Ses,
             from,
             to,
@@ -183,12 +197,13 @@ impl SesEmailAdapter {
             headers,
             body_text,
             body_html,
-            attachments: Vec::new(),
+            attachments,
             user_engagement_tracking_disabled: None,
             provider_metadata,
             raw_mime: None,
             thread_id: None,
-        })
+        };
+        Ok((message, size))
     }
 
     fn is_authorized(req: &MailRequest, auth_config: &AuthConfig) -> bool {
@@ -279,15 +294,11 @@ impl MailAdapter for SesEmailAdapter {
     }
 
     fn payload_too_large(&self, max_request_bytes: usize) -> Response<Body> {
-        ResponseBuilder::new(StatusCode::PAYLOAD_TOO_LARGE)
-            .header("x-amzn-errortype", "RequestEntityTooLarge")
-            .content_type("application/x-amz-json-1.1")
-            .body(
-                serde_json::json!({"message":format!("Request body exceeds the {max_request_bytes}-byte emulator limit")})
-                    .to_string()
-                    .into_bytes(),
-            )
-            .build()
+        Self::error_response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "RequestEntityTooLarge",
+            &format!("Request body exceeds the {max_request_bytes}-byte emulator limit"),
+        )
     }
 
     fn incomplete_body(&self) -> Response<Body> {
@@ -339,10 +350,17 @@ impl MailAdapter for SesEmailAdapter {
                     .build());
             }
 
-            let message = match Self::parse_message(&req) {
+            let (message, size) = match Self::parse_message(&req) {
                 Ok(message) => message,
                 Err(message) => return Ok(Self::invalid_request_response(&message)),
             };
+            if size > SES_MAX_MESSAGE_BYTES {
+                return Ok(Self::error_response(
+                    StatusCode::BAD_REQUEST,
+                    "MessageRejected",
+                    "The total email size exceeds the SES 40 MB limit",
+                ));
+            }
             if let Some(name) = message
                 .provider_metadata
                 .get(SES_CONFIGURATION_SET_METADATA)
@@ -362,12 +380,12 @@ impl MailAdapter for SesEmailAdapter {
             }
             let stored_messages = match fan_out(mail.as_ref(), &message) {
                 Ok(stored_messages) => stored_messages,
-                Err(crate::error::Error::CaptureTooLarge) => {
-                    return Ok(ResponseBuilder::new(StatusCode::PAYLOAD_TOO_LARGE)
-                        .header("x-amzn-errortype", "RequestEntityTooLarge")
-                        .content_type("application/x-amz-json-1.1")
-                        .body(serde_json::json!({"message":crate::error::Error::CaptureTooLarge.to_string()}).to_string().into_bytes())
-                        .build());
+                Err(error @ (Error::CaptureTooLarge | Error::AttachmentCaptureTooLarge)) => {
+                    return Ok(Self::error_response(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "RequestEntityTooLarge",
+                        &error.to_string(),
+                    ));
                 }
                 Err(crate::error::Error::InvalidRequest(message)) => {
                     return Ok(Self::invalid_request_response(&message));

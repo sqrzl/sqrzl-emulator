@@ -45,11 +45,66 @@ impl Address {
 pub struct Attachment {
     pub filename: String,
     pub content_type: String,
+    #[serde(with = "attachment_content")]
     pub content: Vec<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disposition: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_id: Option<String>,
+}
+
+mod attachment_content {
+    use base64::{display::Base64Display, engine::general_purpose::STANDARD, Engine as _};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&Base64Display::new(bytes, &STANDARD))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(decoder: D) -> Result<Vec<u8>, D::Error> {
+        struct Content;
+
+        impl<'de> serde::de::Visitor<'de> for Content {
+            type Value = Vec<u8>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("base64 attachment content or a legacy byte array")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                STANDARD.decode(value).map_err(E::custom)
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                Vec::deserialize(serde::de::value::SeqAccessDeserializer::new(seq))
+            }
+        }
+
+        decoder.deserialize_any(Content)
+    }
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::Attachment;
+
+    #[test]
+    fn should_preserve_bytes_when_reading_a_legacy_attachment() {
+        // Arrange a capture made before attachments were stored as base64.
+        let old = r#"{"filename":"capture.bin","content_type":"application/octet-stream","content":[0,127,255]}"#;
+
+        // Act by reopening the original and compact representations.
+        let attachment: Attachment = serde_json::from_str(old).unwrap();
+        let compact = serde_json::to_string(&attachment).unwrap();
+        let reopened: Attachment = serde_json::from_str(&compact).unwrap();
+
+        // Assert the persisted content stays intact.
+        assert!(compact.contains(r#""content":"AH//""#));
+        assert_eq!(reopened.content, [0, 127, 255]);
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

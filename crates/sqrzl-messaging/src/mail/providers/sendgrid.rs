@@ -1,6 +1,8 @@
 use crate::auth::AuthConfig;
 use crate::body::Body;
+use crate::error::Error;
 use crate::mail::model::{Address, Attachment, Message, SourceProtocol};
+use crate::mail::providers::mime_size;
 use crate::mail::{fan_out_batch, MailStore};
 use crate::server::RequestExt as MailRequest;
 use crate::server::ResponseBuilder;
@@ -17,12 +19,14 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 const SENDGRID_MAX_MESSAGE_BYTES: usize = 30 * 1024 * 1024;
+const SENDGRID_SIZE_ERROR: &str = "The total email size must be less than 30 MB.";
 
 pub struct SendGridAdapter;
 
 enum ParseMessagesError {
     Invalid(String),
-    CaptureLimit,
+    MessageSize,
+    Capture(Error),
 }
 
 impl From<String> for ParseMessagesError {
@@ -36,19 +40,24 @@ struct HeaderOverlay<'a> {
     overrides: &'a HashMap<String, String>,
 }
 
+impl<'a> HeaderOverlay<'a> {
+    fn iter(&self) -> impl Iterator<Item = (&'a String, &'a String)> + '_ {
+        self.base
+            .iter()
+            .filter(|(key, _)| {
+                !self
+                    .overrides
+                    .keys()
+                    .any(|name| name.eq_ignore_ascii_case(key))
+            })
+            .chain(self.overrides)
+    }
+}
+
 impl Serialize for HeaderOverlay<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
-        for (key, value) in self.base {
-            if !self
-                .overrides
-                .keys()
-                .any(|name| name.eq_ignore_ascii_case(key))
-            {
-                map.serialize_entry(key, value)?;
-            }
-        }
-        for (key, value) in self.overrides {
+        for (key, value) in self.iter() {
             map.serialize_entry(key, value)?;
         }
         map.end()
@@ -85,10 +94,14 @@ impl SendGridAdapter {
             .build()
     }
 
-    fn capture_limit_response() -> Response<Body> {
+    fn size_error_response(message: &str) -> Response<Body> {
         ResponseBuilder::new(StatusCode::PAYLOAD_TOO_LARGE)
             .content_type("application/json; charset=utf-8")
-            .body(serde_json::json!({"errors":[{"message":crate::error::Error::CaptureTooLarge.to_string()}]}).to_string().into_bytes())
+            .body(
+                serde_json::json!({"errors":[{"message":message}]})
+                    .to_string()
+                    .into_bytes(),
+            )
             .build()
     }
 
@@ -147,13 +160,17 @@ impl SendGridAdapter {
             }
             Some(_) => return Err("sendgrid attachments must be an array".to_string().into()),
         };
+        let attachment_size = attachments
+            .iter()
+            .map(|item| mime_size::attachment_headers(item) + mime_size::base64(item.content.len()))
+            .sum::<usize>();
         let global_headers = parse_headers(payload.get("headers"))?;
         let reply_to = parse_reply_to(payload)?;
 
         let mut seen_recipients = HashSet::new();
         let mut recipient_count = 0usize;
         let mut messages = Vec::with_capacity(personalizations.len());
-        let mut budget = crate::capture::budget::CaptureBudget::default();
+        let mut budget = crate::mail::budget::MailBudget::default();
         let provider_metadata = HashMap::new();
         for personalization in personalizations {
             let personalization = personalization
@@ -215,18 +232,34 @@ impl SendGridAdapter {
                 raw_mime: None,
                 thread_id: None,
             };
+            let message_size = attachment_size
+                + mime_size::message(
+                    subject,
+                    std::iter::once(&from)
+                        .chain(&to)
+                        .chain(&cc)
+                        .chain(&bcc)
+                        .chain(&reply_to),
+                    plan.headers.iter(),
+                    body_text.as_deref(),
+                    body_html.as_deref(),
+                );
+            if message_size >= SENDGRID_MAX_MESSAGE_BYTES {
+                return Err(ParseMessagesError::MessageSize);
+            }
             crate::mail::budget::add_message(
                 &mut budget,
                 &plan,
+                &attachments,
                 crate::mail::budget::summary_bytes(&from, &to, &cc, &bcc, subject, None)
-                    .map_err(|_| ParseMessagesError::CaptureLimit)?,
+                    .map_err(ParseMessagesError::Capture)?,
                 0,
                 to.iter()
                     .chain(cc.iter())
                     .chain(bcc.iter())
                     .map(Address::mailbox_key),
             )
-            .map_err(|_| ParseMessagesError::CaptureLimit)?;
+            .map_err(ParseMessagesError::Capture)?;
             let mut headers = global_headers.clone();
             merge_headers(&mut headers, override_headers);
 
@@ -328,14 +361,7 @@ impl crate::mail::providers::MailAdapter for SendGridAdapter {
                     .build());
             }
             if req.body.len() >= SENDGRID_MAX_MESSAGE_BYTES {
-                return Ok(ResponseBuilder::new(StatusCode::PAYLOAD_TOO_LARGE)
-                    .content_type("application/json; charset=utf-8")
-                    .body(
-                        serde_json::json!({"errors":[{"message":"The total email size must be less than 30 MB."}]})
-                            .to_string()
-                            .into_bytes(),
-                    )
-                    .build());
+                return Ok(Self::size_error_response(SENDGRID_SIZE_ERROR));
             }
 
             let messages = match Self::parse_messages(&req) {
@@ -343,12 +369,17 @@ impl crate::mail::providers::MailAdapter for SendGridAdapter {
                 Err(ParseMessagesError::Invalid(message)) => {
                     return Ok(Self::invalid_request_response(&message))
                 }
-                Err(ParseMessagesError::CaptureLimit) => return Ok(Self::capture_limit_response()),
+                Err(ParseMessagesError::MessageSize) => {
+                    return Ok(Self::size_error_response(SENDGRID_SIZE_ERROR));
+                }
+                Err(ParseMessagesError::Capture(error)) => {
+                    return Ok(Self::size_error_response(&error.to_string()));
+                }
             };
             let stored_batches = match fan_out_batch(mail.as_ref(), &messages) {
                 Ok(stored) => stored,
-                Err(crate::error::Error::CaptureTooLarge) => {
-                    return Ok(Self::capture_limit_response())
+                Err(error @ (Error::CaptureTooLarge | Error::AttachmentCaptureTooLarge)) => {
+                    return Ok(Self::size_error_response(&error.to_string()));
                 }
                 Err(crate::error::Error::InvalidRequest(message)) => {
                     return Ok(Self::invalid_request_response(&message));

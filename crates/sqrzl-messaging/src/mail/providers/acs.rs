@@ -2,6 +2,7 @@ use crate::auth::AuthConfig;
 use crate::auth::{acs_hmac, parse_connection_string};
 use crate::body::Body;
 use crate::capture::RepeatabilityRecord;
+use crate::error::Error;
 use crate::mail::model::{Address, Attachment, Message, SourceProtocol};
 use crate::mail::providers::MailAdapter;
 use crate::mail::{fan_out_with_id, MailStore, ALL_MAILBOX};
@@ -707,11 +708,11 @@ impl MailAdapter for AcsEmailAdapter {
             };
             let stored_messages = match captured {
                 Ok(stored_messages) => stored_messages,
-                Err(crate::error::Error::CaptureTooLarge) => {
+                Err(error @ (Error::CaptureTooLarge | Error::AttachmentCaptureTooLarge)) => {
                     return Ok(Self::error_response(
                         StatusCode::PAYLOAD_TOO_LARGE,
                         "RequestBodyTooLarge",
-                        &crate::error::Error::CaptureTooLarge.to_string(),
+                        &error.to_string(),
                     ));
                 }
                 Err(crate::error::Error::InvalidRequest(message)) => {

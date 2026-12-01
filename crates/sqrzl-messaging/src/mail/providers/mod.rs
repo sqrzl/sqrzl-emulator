@@ -9,6 +9,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 mod acs;
+mod mime_size;
 mod sendgrid;
 mod ses;
 

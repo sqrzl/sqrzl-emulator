@@ -302,14 +302,15 @@ All provider APIs use the storage listener, normally
 | GCS JSON API | API endpoint `http://localhost:9000` | Use anonymous credentials when auth is disabled. HMAC signing uses `GCS_HMAC_ACCESS_ID` and `GCS_HMAC_SECRET`; the local JSON SDK qualification also accepts the configured secret as a bearer token. |
 | GCS XML API | `http://localhost:9000/<bucket>/<object>` | Send `Host: storage.googleapis.com` when making raw XML API requests. |
 | OCI Object Storage | Client endpoint `http://localhost:9000` | OCI paths use `/n/sqrzl-emulator/b/<bucket>/...`; namespace discovery returns `sqrzl-emulator`. Authenticated requests use the four `OCI_*` identity/public-key variables and OCI RSA-SHA256 request signing. |
-| SMTP | SMTP server `localhost:2525` | Plaintext local capture with strict envelope paths and null reverse-path support; SMTP AUTH and STARTTLS are intentionally unsupported. |
-| SendGrid Mail Send | API base `http://localhost:9000` | Supports the matrix-listed v3 personalizations/content/attachment subset at `POST /v3/mail/send` and optional `SENDGRID_API_KEY` bearer authentication. |
-| Amazon SES v2 | Endpoint URL `http://localhost:9000` | Supports the matrix-listed `Content.Simple` subset through `POST /v2/email/outbound-emails` with SigV4, including validated `EmailTags` and `ConfigurationSetName`; Raw, Template, and attachments are rejected. Admin-driven event publishing emits SES records (see below). |
-| ACS Email | Connection-string endpoint `http://localhost:9000` | Supports the matrix-listed `POST /emails:send` subset, operation polling, caller operation IDs, repeatability, and ACS HMAC authentication. |
+| SMTP | SMTP server `localhost:2525` | Plaintext local capture with strict envelope paths and null reverse-path support. `SQRZL_MAX_REQUEST_BYTES` caps SMTP DATA, including MIME attachments. SMTP AUTH and STARTTLS are unsupported. |
+| SendGrid Mail Send | API base `http://localhost:9000` | Supports v3 personalizations, content and attachments at `POST /v3/mail/send` with optional `SENDGRID_API_KEY` bearer authentication. The request and estimated encoded email must each be smaller than 30 MB. |
+| Amazon SES v2 | Endpoint URL `http://localhost:9000` | Supports `Content.Simple`, including regular and inline attachments, in `POST /v2/email/outbound-emails` with SigV4. The estimated encoded email can be up to 40 MB. Raw and Template are unsupported. Admin-driven event publishing emits SES records. |
+| ACS Email | Connection-string endpoint `http://localhost:9000` | Supports `POST /emails:send`, operation polling, caller operation IDs, repeatability, and ACS HMAC authentication. The JSON request, including base64 attachments, can be up to the 10 MB default Azure limit. |
 | Twilio Messages | API base `http://localhost:9000` | Supports outbound SMS/MMS references plus admin-driven inbound and delivery simulation. |
 | Amazon SNS | Endpoint URL `http://localhost:9000` | Supports direct `PhoneNumber` SMS `Publish` only. |
 | AWS SMS Voice v2 | Endpoint URL `http://localhost:9000` | Supports `SendTextMessage` and `SendMediaMessage`. |
 | ACS SMS | Connection-string endpoint `http://localhost:9000` | Supports one-to-many SMS and admin-driven Event Grid callbacks. |
+Mail sends also use the [local capture budgets](docs/messaging-capture-durability.md#capture-resource-limits), which can reject a request with many large recipient copies.
 
 ## Large object uploads
 
@@ -681,8 +682,8 @@ counters; cancelled/unclassified work has status class zero.
 Admission bounds active counts and encoded input reservations. Decoding,
 provider fanout, storage caches and OS page cache consume additional memory;
 use container memory/disk limits when a hard process boundary is required.
-There is no unbounded admission queue. Mail capture separately enforces its
-64 MiB projected allocation budget.
+There is no unbounded admission queue. Mail capture also applies projected
+allocation budgets of 64 MiB for message data and 320 MiB for attachment data.
 
 Admin mailbox pages use transaction-published metadata summaries, so listing or
 changing delivery state does not deserialize or rewrite attachments. Pages hold
