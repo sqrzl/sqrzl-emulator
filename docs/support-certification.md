@@ -190,10 +190,11 @@ indexes, attachments/media and repeatability state. Matching ACS retries across
 restart do not recapture; conflicts fail without replacing a prior batch.
 See [messaging capture durability](messaging-capture-durability.md).
 
-Messaging admission projects rendered files and retained result copies before
-fan-out. It applies a 64 MiB aggregate budget for message data and a 320 MiB
-budget for mail attachment data. SendGrid plans personalizations before cloning
-shared content. Provider errors and SMTP 552 identify the local constraint.
+Messaging admission projects materialized files and retained result copies.
+Azure Email and SES v2 attachment sends stream each mailbox payload and budget
+one message plus the retained metadata. Materialized captures apply a 64 MiB
+budget for message data and 320 MiB for attachment data. Provider errors and SMTP
+552 identify the local constraint.
 
 The interruption tests qualify process exits on a single-owner local filesystem.
 They do not claim physical power-loss, arbitrary disk corruption, network

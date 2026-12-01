@@ -34,14 +34,17 @@ fallback for earlier ACS operations.
 
 ## Capture resource limits
 
-New captures have a **64 MiB projected aggregate materialization limit** for
-message bodies, raw SMTP MIME, SMS media, metadata and replay records. Mail
-attachment data has a separate **320 MiB projected aggregate limit** that counts
-decoded copies and base64 JSON retained for atomic publication. Captured mail
-reads both base64 content and the byte arrays written by earlier versions.
-Admission runs before fan-out or filesystem mutation. SendGrid plans
-personalizations before cloning shared content. ACS SMS admits each recipient
-before cloning its payload.
+Azure Email and SES v2 sends with attachments stream each mailbox payload into
+the same capture transaction. The filesystem store retains one message, stages
+each copy in sequence, and returns the provider ID. Admission charges the
+payload once and counts each retained summary, index entry and replay record.
+
+Materialized captures have a **64 MiB projected aggregate limit** for message
+bodies, raw SMTP MIME, SMS media, metadata and replay records. Materialized
+attachments have a separate **320 MiB limit** for decoded copies and base64 JSON.
+Captured mail reads both base64 content and the byte arrays written by earlier
+versions. SendGrid plans personalizations before cloning shared content. ACS
+SMS admits each recipient before cloning its payload.
 An over-limit request creates no capture, journal or repeatability reservation.
 Below-limit batches retain the same atomic publication and replay behavior.
 

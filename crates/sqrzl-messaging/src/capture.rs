@@ -143,7 +143,19 @@ pub(crate) fn recover(root: &Path) -> Result<()> {
 }
 
 pub(crate) fn commit(root: &Path, id: &str, files: &[(PathBuf, Vec<u8>)]) -> Result<()> {
-    commit_with_hook(root, id, files, |phase, index| {
+    commit_files(root, id, files, |file, bytes| {
+        file.write_all(bytes).map_err(io_error)
+    })
+}
+
+/// Stage one file at a time without retaining all rendered payloads.
+pub(crate) fn commit_files<T>(
+    root: &Path,
+    id: &str,
+    files: &[(PathBuf, T)],
+    write: impl FnMut(&mut File, &T) -> Result<()>,
+) -> Result<()> {
+    commit_with_hook(root, id, files, write, |phase, index| {
         #[cfg(test)]
         PUBLICATION_HOOK.with(|hook| match hook.borrow().as_ref() {
             Some(hook) => hook(phase, index),
@@ -164,10 +176,11 @@ pub(crate) fn commit(root: &Path, id: &str, files: &[(PathBuf, Vec<u8>)]) -> Res
 }
 
 /// The hook is used by subprocess tests to exit at actual publication steps.
-pub(crate) fn commit_with_hook(
+fn commit_with_hook<T>(
     root: &Path,
     id: &str,
-    files: &[(PathBuf, Vec<u8>)],
+    files: &[(PathBuf, T)],
+    mut write: impl FnMut(&mut File, &T) -> Result<()>,
     mut hook: impl FnMut(&str, usize) -> Result<()>,
 ) -> Result<()> {
     recover(root)?;
@@ -215,7 +228,7 @@ pub(crate) fn commit_with_hook(
                 fs::create_dir_all(parent).map_err(io_error)?;
             }
             let pending = pending_path(path, id);
-            write_new_synced(&pending, data)?;
+            write_new_synced(&pending, |file| write(file, data))?;
             hook("stage", index)?;
             fs::rename(&pending, path).map_err(io_error)?;
             hook("publish", index)?;
@@ -224,7 +237,7 @@ pub(crate) fn commit_with_hook(
             }
             hook("file", index)?;
         }
-        write_new_synced(&transaction_dir.join("committed"), b"")?;
+        write_new_synced(&transaction_dir.join("committed"), |_| Ok(()))?;
         hook("commit_marker", files.len())?;
         sync_directory(&transaction_dir)?;
         hook("commit", files.len())?;
@@ -261,13 +274,13 @@ fn validate_relative(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_new_synced(path: &Path, data: &[u8]) -> Result<()> {
+fn write_new_synced(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
         .map_err(io_error)?;
-    file.write_all(data).map_err(io_error)?;
+    write(&mut file)?;
     file.sync_all().map_err(io_error)
 }
 
@@ -647,15 +660,21 @@ mod tests {
                 (root.join("second.json"), b"second".to_vec()),
             ];
             // Act
-            let result = commit_with_hook(&root, &id, &files, |step, index| {
-                if step == phase && index == 0 {
-                    Err(Error::InternalError(
-                        "injected persistence failure".to_string(),
-                    ))
-                } else {
-                    Ok(())
-                }
-            });
+            let result = commit_with_hook(
+                &root,
+                &id,
+                &files,
+                |file, bytes| file.write_all(bytes).map_err(io_error),
+                |step, index| {
+                    if step == phase && index == 0 {
+                        Err(Error::InternalError(
+                            "injected persistence failure".to_string(),
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
             // Assert
             assert!(result.is_err());
             assert!(!root.join("first.json").exists());

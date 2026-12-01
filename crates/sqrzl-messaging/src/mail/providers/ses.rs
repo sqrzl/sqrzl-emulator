@@ -3,7 +3,7 @@ use crate::body::Body;
 use crate::error::Error;
 use crate::mail::model::{Address, Message, SourceProtocol};
 use crate::mail::providers::{mime_size, MailAdapter};
-use crate::mail::{fan_out, MailStore};
+use crate::mail::{generate_message_id, MailStore};
 use crate::server::{RequestExt as MailRequest, ResponseBuilder};
 use hex::encode as hex_encode;
 #[cfg(test)]
@@ -378,25 +378,21 @@ impl MailAdapter for SesEmailAdapter {
                     )));
                 }
             }
-            let stored_messages = match fan_out(mail.as_ref(), &message) {
-                Ok(stored_messages) => stored_messages,
-                Err(error @ (Error::CaptureTooLarge | Error::AttachmentCaptureTooLarge)) => {
-                    return Ok(Self::error_response(
-                        StatusCode::PAYLOAD_TOO_LARGE,
-                        "RequestEntityTooLarge",
-                        &error.to_string(),
-                    ));
-                }
-                Err(crate::error::Error::InvalidRequest(message)) => {
-                    return Ok(Self::invalid_request_response(&message));
-                }
-                Err(err) => return Err(err.to_string()),
-            };
-            let message_id = stored_messages
-                .first()
-                .map_or_else(crate::mail::generate_message_id, |stored| {
-                    stored.message_id.clone()
-                });
+            let message_id =
+                match mail.capture_provider_message(&generate_message_id(), message, &[]) {
+                    Ok(message_id) => message_id,
+                    Err(error @ (Error::CaptureTooLarge | Error::AttachmentCaptureTooLarge)) => {
+                        return Ok(Self::error_response(
+                            StatusCode::PAYLOAD_TOO_LARGE,
+                            "RequestEntityTooLarge",
+                            &error.to_string(),
+                        ));
+                    }
+                    Err(crate::error::Error::InvalidRequest(message)) => {
+                        return Ok(Self::invalid_request_response(&message));
+                    }
+                    Err(err) => return Err(err.to_string()),
+                };
 
             Ok(ResponseBuilder::new(StatusCode::OK)
                 .content_type("application/json")

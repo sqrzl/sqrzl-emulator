@@ -148,3 +148,24 @@ pub(crate) fn check_single_copy(message: &Message, mailbox: &str, id: &str) -> R
     budget.add(message.raw_mime.as_ref().map_or(0, |raw| raw.len() as u64))?;
     budget.add(ENVELOPE_BYTES * 3 + mailbox.len() as u64 + id.len() as u64)
 }
+
+pub(crate) fn check_streamed_message(
+    message: &Message,
+    mailboxes: &[String],
+    records: &[RepeatabilityRecord],
+) -> Result<()> {
+    let mut budget = CaptureBudget::default();
+    budget.add(json_bytes(message)?)?;
+    let summary = summary_bytes(
+        &message.from,
+        &message.to,
+        &message.cc,
+        &message.bcc,
+        &message.subject,
+        message.thread_id.as_deref(),
+    )?;
+    for mailbox in mailboxes {
+        budget.add(summary + ENVELOPE_BYTES * 3 + mailbox.len() as u64)?;
+    }
+    budget.records(records)
+}

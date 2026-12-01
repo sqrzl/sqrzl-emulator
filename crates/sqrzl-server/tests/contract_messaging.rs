@@ -678,6 +678,9 @@ async fn should_retry_acs_requests_after_failed_persistence_without_extra_captur
     let date = chrono::Utc::now()
         .format("%a, %d %b %Y %H:%M:%S GMT")
         .to_string();
+    let mut email = email_payload();
+    email["attachments"] =
+        json!([{"name":"letter.txt","contentType":"text/plain","contentInBase64":"aGVsbG8="}]);
     for directory in ["_mail", "_sms"] {
         std::fs::write(
             root.join(directory).join(".repeatability"),
@@ -685,7 +688,7 @@ async fn should_retry_acs_requests_after_failed_persistence_without_extra_captur
         )
         .unwrap();
     }
-    let (status, body) = acs_email(mail.clone(), &id, &date, None, &email_payload()).await;
+    let (status, body) = acs_email(mail.clone(), &id, &date, None, &email).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body["error"]["code"], "InternalError");
     let payload = sms_payload("+15550000002", &id);
@@ -707,9 +710,7 @@ async fn should_retry_acs_requests_after_failed_persistence_without_extra_captur
         std::fs::remove_file(root.join(directory).join(".repeatability")).unwrap();
     }
     assert_eq!(
-        acs_email(mail.clone(), &id, &date, None, &email_payload())
-            .await
-            .0,
+        acs_email(mail.clone(), &id, &date, None, &email).await.0,
         StatusCode::ACCEPTED
     );
     assert_eq!(acs_sms(sms.clone(), &payload).await.0, StatusCode::ACCEPTED);

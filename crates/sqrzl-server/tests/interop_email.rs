@@ -389,20 +389,26 @@ async fn should_enforce_sendgrid_encoded_message_size_across_attachments() {
 
 #[tokio::test]
 async fn should_enforce_acs_encoded_request_size_at_the_inclusive_boundary() {
-    // Arrange requests exactly at and one byte beyond the 10 MB limit.
+    // Arrange 50-recipient requests exactly at and one byte beyond 10 MB.
     let mail = temp_mail();
     let endpoint = "http://localhost/emails:send?api-version=2025-09-01";
+    let recipients: Vec<_> = (0..50).map(|n| format!("user{n}@example.com")).collect();
+    let to: Vec<_> = recipients
+        .iter()
+        .map(|address| serde_json::json!({"address":address}))
+        .collect();
     let part_size = 3 * MIB + 768 * 1024 - 1024;
     let content = BASE64.encode(vec![0xff; part_size]);
     let mut payload = serde_json::to_vec(&serde_json::json!({
         "senderAddress": "sender@example.com",
-        "recipients": {"to":[{"address":"alice@example.com"}]},
+        "recipients": {"to":to},
         "content": {"subject":"ACS boundary","plainText":"hello"},
         "attachments": [
             {"name":"first.bin","contentType":"application/octet-stream","contentInBase64":&content},
             {"name":"inline.bin","contentType":"application/octet-stream","contentId":"inline","contentInBase64":&content}
         ]
     })).unwrap();
+    assert!(payload.len() <= 10 * MIB);
     payload.resize(10 * MIB, b' ');
     let mut rejected_body = payload.clone();
     rejected_body.push(b' ');
@@ -417,20 +423,20 @@ async fn should_enforce_acs_encoded_request_size_at_the_inclusive_boundary() {
     assert_eq!(accepted.status(), hyper::StatusCode::ACCEPTED);
     let body: serde_json::Value = serde_json::from_str(&body_text(accepted).await).unwrap();
     let id = body["id"].as_str().unwrap();
-    let stored = mail.get_message("alice@example.com", id).unwrap();
+    let stored = mail.get_message(&recipients[49], id).unwrap();
     assert_eq!(
         stored.message.attachments[1].content_id.as_deref(),
         Some("inline")
     );
     assert_eq!(stored.message.attachments[1].content, vec![0xff; part_size]);
-    assert_eq!(
-        mail.list_message_summaries("alice@example.com", ListMessagesParams::default())
-            .unwrap()
-            .messages
-            .len(),
-        1
-    );
-    mail.delete_message("alice@example.com", id).unwrap();
+    for mailbox in &recipients {
+        let summaries = mail
+            .list_message_summaries(mailbox, ListMessagesParams::default())
+            .unwrap();
+        assert_eq!(summaries.messages.len(), 1);
+        assert_eq!(summaries.messages[0].message_id, id);
+        mail.delete_message(mailbox, id).unwrap();
+    }
     mail.delete_message(sqrzl_emulator::mail::ALL_MAILBOX, id)
         .unwrap();
 }
@@ -441,6 +447,13 @@ async fn should_enforce_ses_mime_size_using_the_selected_attachment_encoding() {
     let mail = temp_mail();
     let endpoint = "http://localhost/v2/email/outbound-emails";
     let part_size = 15 * MIB;
+    let recipients = [
+        "alice@example.com",
+        "bob@example.com",
+        "carol@example.com",
+        "dave@example.com",
+        "eve@example.com",
+    ];
     let mut line = vec![b'a'; 78];
     line.extend_from_slice(b"\r\n");
     let mut attachment_bytes = line.repeat(part_size.div_ceil(line.len()));
@@ -449,7 +462,7 @@ async fn should_enforce_ses_mime_size_using_the_selected_attachment_encoding() {
     let payload = |transfer_encoding| {
         serde_json::to_vec(&serde_json::json!({
         "FromEmailAddress": "sender@example.com",
-        "Destination": {"ToAddresses":["alice@example.com"]},
+        "Destination": {"ToAddresses":recipients},
         "Content": {"Simple": {
             "Subject": {"Data":"SES boundary"},
             "Body": {"Text":{"Data":"hello"}},
@@ -480,7 +493,9 @@ async fn should_enforce_ses_mime_size_using_the_selected_attachment_encoding() {
             .len(),
         1
     );
-    mail.delete_message("alice@example.com", id).unwrap();
+    for mailbox in recipients {
+        mail.delete_message(mailbox, id).unwrap();
+    }
     mail.delete_message(sqrzl_emulator::mail::ALL_MAILBOX, id)
         .unwrap();
 }
