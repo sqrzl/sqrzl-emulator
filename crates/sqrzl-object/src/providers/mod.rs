@@ -117,23 +117,47 @@ pub trait ProviderAdapter: Send + Sync {
 
 pub struct AdapterRegistry {
     adapters: Vec<Arc<dyn ProviderAdapter>>,
+    s3_path_style_only: bool,
 }
 
 impl Default for AdapterRegistry {
     fn default() -> Self {
-        Self::new(vec![
-            Arc::new(AzureBlobAdapter::default()),
-            Arc::new(GcsAdapter::default()),
-            Arc::new(OciAdapter),
-            Arc::new(S3Adapter),
-        ])
+        Self::with_s3_path_style_only(false)
     }
 }
 
 impl AdapterRegistry {
     #[must_use]
+    pub fn with_s3_path_style_only(path_style_only: bool) -> Self {
+        let mut registry = Self::new(vec![
+            Arc::new(AzureBlobAdapter::default()),
+            Arc::new(GcsAdapter::default()),
+            Arc::new(OciAdapter),
+            Arc::new(S3Adapter::with_path_style_only(path_style_only)),
+        ]);
+        registry.s3_path_style_only = path_style_only;
+        registry
+    }
+
+    pub(crate) fn s3_route(
+        &self,
+        method: &Method,
+        path: &str,
+        host: Option<&str>,
+    ) -> crate::server::RouteMatch {
+        crate::server::Router::route_from_parts(
+            method,
+            path,
+            host.filter(|_| !self.s3_path_style_only),
+        )
+    }
+
+    #[must_use]
     pub fn new(adapters: Vec<Arc<dyn ProviderAdapter>>) -> Self {
-        Self { adapters }
+        Self {
+            adapters,
+            s3_path_style_only: false,
+        }
     }
 
     ///
@@ -156,15 +180,57 @@ impl AdapterRegistry {
                 {
                     return Ok(response);
                 }
+                let armed = self.claim_s3_failpoint(adapter.name(), &req, &auth_config);
+                if let Some(applied) = &armed {
+                    if let Some(response) = applied.before(s3::failpoint_error).await {
+                        return Ok(response);
+                    }
+                }
                 let gate = storage.operation_gate();
                 let owner = gate.lock().await;
                 let response = adapter.handle(storage, auth_config, req.clone()).await?;
                 drop(owner);
-                return faults::after(&req, response).await;
+                return if let Some(applied) = armed {
+                    Ok(applied.after(response).await)
+                } else {
+                    faults::after(&req, response).await
+                };
             }
         }
 
         Err("No provider adapter matched the request".to_string())
+    }
+
+    fn claim_s3_failpoint(
+        &self,
+        provider: &str,
+        req: &Request,
+        config: &AuthConfig,
+    ) -> Option<sqrzl_core::failpoints::Applied> {
+        if provider != "s3"
+            || req.method() == Method::OPTIONS
+            || req.header(faults::HEADER).is_some()
+        {
+            return None;
+        }
+        if !config
+            .runtime
+            .failpoints
+            .has_armed(sqrzl_core::failpoints::Provider::S3)
+        {
+            return None;
+        }
+        if config.enforce_auth
+            && (req.header("authorization").is_none() && !req.has_query_param("X-Amz-Signature")
+                || crate::server::verify_sigv4_signature(req, config).is_err())
+        {
+            return None;
+        }
+        let route = self.s3_route(req.method(), req.path(), req.host());
+        config
+            .runtime
+            .failpoints
+            .claim(&s3::failpoint_target(req, &route)?)
     }
 
     /// Name of the adapter that [`Self::handle`] would dispatch this

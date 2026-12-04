@@ -12,6 +12,7 @@ pub(crate) mod budget;
 pub mod filesystem;
 pub mod model;
 pub mod providers;
+pub mod queues;
 pub mod ses_events;
 pub mod smtp;
 
@@ -214,6 +215,16 @@ pub trait MailStore: Send + Sync {
     ///
     /// Returns an error when the underlying emulator operation fails.
     fn ensure_mailbox(&self, mailbox: &str) -> Result<()>;
+
+    /// Returns the queue store used by the SES event publisher.
+    ///
+    /// # Errors
+    /// Returns an error for a backend without durable queues, or on open failure.
+    fn ses_queues(&self) -> Result<std::sync::Arc<dyn queues::QueueStore>> {
+        Err(Error::InvalidRequest(
+            "this mail store does not support SES queues".into(),
+        ))
+    }
 
     /// Creates or replaces the event destination for an SES configuration set.
     ///

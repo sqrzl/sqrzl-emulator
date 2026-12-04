@@ -25,7 +25,7 @@ pub(crate) const MAIL_CALLBACK_POLICY: CallbackPolicy = CallbackPolicy {
     allow_https: false,
 };
 
-const ACCOUNT_ID: &str = "000000000000";
+use super::queues::ACCOUNT_ID;
 const REGION: &str = "us-east-1";
 
 /// A bounded oldest-first page of simulated events.
@@ -170,8 +170,13 @@ impl SesEventType {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SesEventDestination {
     pub configuration_set: String,
-    pub callback_url: String,
-    /// Event types delivered to the callback; empty means every type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raw_delivery: bool,
+    /// Event types delivered to the destination. Empty means every type.
     #[serde(default)]
     pub event_types: Vec<SesEventType>,
     pub created_at: DateTime<Utc>,
@@ -211,6 +216,12 @@ pub enum SesEventState {
     Completed,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SesQueueDelivery {
+    pub name: String,
+    pub raw_delivery: bool,
+}
+
 /// A simulated event-publishing record and its delivery outcome.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SesEventRecord {
@@ -231,6 +242,8 @@ pub struct SesEventRecord {
     pub notification: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub callback: Option<SesCallbackAttempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue: Option<SesQueueDelivery>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -420,20 +433,17 @@ impl SesEventSimulator {
         let topic = configuration_set.as_deref().unwrap_or("sqrzl-ses-events");
         let notification = sns_notification(&record, topic, now);
 
-        let destination = match configuration_set.as_deref() {
-            Some(name) => match self.store.get_ses_event_destination(name) {
-                Ok(destination) => Some(destination),
-                Err(Error::MessageNotFound) => None,
-                Err(error) => return Err(error),
-            },
-            None => None,
-        };
+        let destination = self.destination(configuration_set.as_deref(), request.event_type)?;
         let callback = destination
-            .filter(|destination| {
-                destination.event_types.is_empty()
-                    || destination.event_types.contains(&request.event_type)
+            .as_ref()
+            .and_then(|destination| destination.callback_url.as_deref())
+            .map(|url| pending_callback(url, &notification));
+        let queue = destination.and_then(|destination| {
+            destination.queue.map(|name| SesQueueDelivery {
+                name,
+                raw_delivery: destination.raw_delivery,
             })
-            .map(|destination| pending_callback(&destination.callback_url, &notification));
+        });
         let mut event = SesEventRecord {
             state: SesEventState::Pending,
             event_id,
@@ -444,6 +454,7 @@ impl SesEventSimulator {
             record,
             notification,
             callback,
+            queue,
             created_at: now,
         };
         if let Some(existing) = self.store.claim_ses_event(&event)? {
@@ -458,6 +469,21 @@ impl SesEventSimulator {
         event.state = SesEventState::Completed;
         self.store.record_ses_event(&event)?;
         Ok(event)
+    }
+
+    fn destination(
+        &self,
+        name: Option<&str>,
+        event_type: SesEventType,
+    ) -> Result<Option<SesEventDestination>> {
+        let Some(name) = name else { return Ok(None) };
+        match self.store.get_ses_event_destination(name) {
+            Ok(destination) => Ok((destination.event_types.is_empty()
+                || destination.event_types.contains(&event_type))
+            .then_some(destination)),
+            Err(Error::MessageNotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     /// Terminal outcomes update the captured copies' delivery state.
@@ -844,7 +870,9 @@ mod tests {
         store
             .put_ses_event_destination(&SesEventDestination {
                 configuration_set: "events".to_string(),
-                callback_url: url,
+                callback_url: Some(url),
+                queue: None,
+                raw_delivery: false,
                 event_types: Vec::new(),
                 created_at: now,
                 updated_at: now,
@@ -965,7 +993,9 @@ mod tests {
         store
             .put_ses_event_destination(&SesEventDestination {
                 configuration_set: "events".to_string(),
-                callback_url: url,
+                callback_url: Some(url),
+                queue: None,
+                raw_delivery: false,
                 event_types: Vec::new(),
                 created_at: now,
                 updated_at: now,
@@ -1005,7 +1035,9 @@ mod tests {
         store
             .put_ses_event_destination(&SesEventDestination {
                 configuration_set: "events".to_string(),
-                callback_url: url,
+                callback_url: Some(url),
+                queue: None,
+                raw_delivery: false,
                 event_types: Vec::new(),
                 created_at: now,
                 updated_at: now,
@@ -1057,7 +1089,9 @@ mod tests {
         store
             .put_ses_event_destination(&SesEventDestination {
                 configuration_set: "events".to_string(),
-                callback_url: url,
+                callback_url: Some(url),
+                queue: None,
+                raw_delivery: false,
                 event_types: Vec::new(),
                 created_at: now,
                 updated_at: now,
@@ -1103,7 +1137,9 @@ mod tests {
         store
             .put_ses_event_destination(&SesEventDestination {
                 configuration_set: "events".to_string(),
-                callback_url: url,
+                callback_url: Some(url),
+                queue: None,
+                raw_delivery: false,
                 event_types: Vec::new(),
                 created_at: now,
                 updated_at: now,

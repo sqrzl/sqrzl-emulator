@@ -66,6 +66,33 @@ def test_twilio_messages_sdk(sqrzl_server):
     assert rejected.value.code == 401
 
 
+
+def test_twilio_sdk_recipient_failpoint_is_one_shot(sqrzl_server):
+    sqrzl_server.require_provider("twilio")
+    twilio = pytest.importorskip("twilio.rest")
+    exceptions = pytest.importorskip("twilio.base.exceptions")
+    client = twilio.Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
+    client.api.base_url = sqrzl_server.api_url
+    recipient = "+15550001800"
+    unrelated = "+15550001801"
+    rule = _admin_json_request(
+        sqrzl_server, "/admin/v1/failpoints", "POST",
+        {"provider": "twilio", "operation": "Messages.create", "match": {"recipient": recipient},
+         "failure": "TooManyRequests", "times": 1},
+    )
+    try:
+        assert client.messages.create(to=unrelated, from_="+15550001000", body="unrelated").sid
+        with pytest.raises(exceptions.TwilioRestException) as rejected:
+            client.messages.create(to=recipient, from_="+15550001000", body="throttle this send")
+        assert rejected.value.status == 429
+        assert rejected.value.code == 20429
+        assert _messages_for_peer(sqrzl_server, recipient) == []
+        sent = client.messages.create(to=recipient, from_="+15550001000", body="retry this send")
+        assert [message["provider_message_id"] for message in _messages_for_peer(sqrzl_server, recipient)] == [sent.sid]
+    finally:
+        _admin_json_request(sqrzl_server, f"/admin/v1/failpoints/{rule['id']}", "DELETE")
+
+
 def test_twilio_messages_sdk_with_api_key(sqrzl_server):
     sqrzl_server.require_provider("twilio")
     twilio = pytest.importorskip("twilio.rest")

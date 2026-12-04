@@ -150,7 +150,12 @@ impl TwilioSmsAdapter {
 
     // Twilio's form validation must complete before the one store mutation.
     #[allow(clippy::too_many_lines)]
-    fn send(store: &dyn SmsStore, request: &SmsRequest, account_sid: &str) -> Response<Body> {
+    async fn send(
+        store: &dyn SmsStore,
+        request: &SmsRequest,
+        account_sid: &str,
+        auth: &AuthConfig,
+    ) -> Response<Body> {
         let fields = decode_form(&request.body);
         if !request
             .header("content-type")
@@ -243,6 +248,32 @@ impl TwilioSmsAdapter {
             }
         }
 
+        let armed = auth
+            .runtime
+            .failpoints
+            .claim(&sqrzl_core::failpoints::Target {
+                provider: sqrzl_core::failpoints::Provider::Twilio,
+                operation: Some("Messages.create"),
+                bucket: None,
+                key: None,
+                recipients: &[to],
+                mutation: true,
+            });
+        if let Some(applied) = &armed {
+            if let Some(response) = applied
+                .before(|status, _| {
+                    let code = if status == StatusCode::TOO_MANY_REQUESTS {
+                        20_429
+                    } else {
+                        20_000
+                    };
+                    Self::error(status, code, "Sqrzl deterministic failpoint")
+                })
+                .await
+            {
+                return response;
+            }
+        }
         let metadata = Self::message_metadata(&fields, messaging_service_sid);
         let body = body.unwrap_or("").to_string();
         let message = match store.store_message(NewSmsMessage {
@@ -280,7 +311,7 @@ impl TwilioSmsAdapter {
                 )
             }
         };
-        Self::send_response(
+        let response = Self::send_response(
             &message,
             account_sid,
             &body,
@@ -288,7 +319,12 @@ impl TwilioSmsAdapter {
             messaging_service_sid,
             media_urls.len(),
             to,
-        )
+        );
+        if let Some(applied) = armed {
+            applied.after(response).await
+        } else {
+            response
+        }
     }
 
     fn media(store: &dyn SmsStore, request: &SmsRequest) -> Response<Body> {
@@ -409,7 +445,9 @@ impl SmsAdapter for TwilioSmsAdapter {
                 ));
             }
             match (request.method(), kind) {
-                (&Method::POST, "messages") => Ok(Self::send(store.as_ref(), &request, account)),
+                (&Method::POST, "messages") => {
+                    Ok(Self::send(store.as_ref(), &request, account, &auth).await)
+                }
                 (&Method::GET, "media") => Ok(Self::media(store.as_ref(), &request)),
                 _ => Ok(Self::error(
                     StatusCode::METHOD_NOT_ALLOWED,

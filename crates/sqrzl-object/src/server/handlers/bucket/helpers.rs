@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 pub(super) const S3_REQUEST_PAYMENT_KEY: &str = "s3_requester_pays";
 pub(super) const S3_WEBSITE_XML_KEY: &str = "s3_website_xml";
-pub(super) const S3_CORS_XML_KEY: &str = "s3_cors_xml";
+pub(super) use crate::server::handlers::cors::S3_CORS_XML_KEY;
 pub(super) const S3_VERSIONING_STATUS_KEY: &str = "s3_versioning_status";
 pub(super) const S3_OBJECT_LOCK_ENABLED_KEY: &str = "s3_object_lock_enabled";
 pub(super) type DeleteObjectEntry = (String, Option<String>, Option<String>);
@@ -373,7 +373,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-pub(super) fn with_bucket_metadata<F>(
+pub(in crate::server::handlers) fn with_bucket_metadata<F>(
     storage: &(impl BucketStore + ?Sized),
     bucket: &str,
     update: F,

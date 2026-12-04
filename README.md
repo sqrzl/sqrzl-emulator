@@ -178,6 +178,8 @@ policy. Vendor credentials and resource settings use their provider prefix
 | `SQRZL_MAX_SMTP_RECIPIENTS` | Positive integer | `1000` | Maximum accepted RCPT commands per transaction; excess recipients receive `452` while the accepted envelope remains usable. |
 | `SQRZL_DRAIN_TIMEOUT_MS` | Integer `1`–`300000` | `30000` | One shared SIGINT/SIGTERM drain deadline across listeners; admitted work completes, then stalled async connections are cancelled. Blocking filesystem writes retain storage ownership until they finish. |
 | `SQRZL_BUCKET_LIST` | Comma-separated bucket names | Empty | Buckets created at startup. Whitespace and empty entries are ignored. Names use the Amazon S3 general-purpose rules: 3–63 lowercase letters, digits, periods, or hyphens; an alphanumeric first and last character; no adjacent periods, IP-address form, or AWS-reserved affix. |
+| `SQRZL_S3_PATH_STYLE_ONLY` | Boolean | `false` | Always use the URL path for S3 bucket routing, including on hosts such as `s3.localhost`. |
+| `SQRZL_BUCKET_CORS_ORIGINS` | Comma-separated origins | Empty | Add GET, PUT and HEAD CORS for startup buckets without rules. Allows all request headers and exposes `ETag`. |
 | `SQRZL_LOG_FORMAT` | `text` or `json` (case-insensitive) | `text` | Log output format. Unknown values fall back to `text`. |
 | `SQRZL_SMTP_PORT` | Unsigned 16-bit port | `2525` | SMTP capture listener. This is the only extra listener used by the mail domain. |
 | `SENDGRID_API_KEY` | SendGrid API key | Unset | Enables SendGrid bearer authentication when set. |
@@ -230,6 +232,38 @@ attempt is stored with the record. Delivery, Bounce, Reject, and Rendering
 Failure also update the captured copies' delivery state. The same operations
 are available as `mail_ses_event_*` MCP tools. Envelopes are unsigned; SNS
 subscriptions, signing certificates, EventBridge, and Firehose are not modelled.
+
+### Consume SES events through SQS
+
+Set `{"queue":"mail-events"}` on
+`PUT /admin/v1/ses-event-destinations/{configurationSet}`. This creates a
+standard queue. You can keep `callback_url` and filter both destinations with
+`event_types`. Point an SQS SDK client using the AWS JSON protocol and
+`us-east-1` at the provider listener (port 9000). Use the local AWS credentials
+if authentication is enabled. Call `GetQueueUrl`, then `ReceiveMessage` with
+the returned URL. Each body contains the same SNS notification as the callback.
+Set `raw_delivery: true` to receive the SES record as the body.
+
+Receive supports batches of up to 10, up to 20 seconds of long polling, and a
+30-second default visibility timeout. Use `ChangeMessageVisibility` or
+acknowledge with `DeleteMessage` or `DeleteMessageBatch` using the latest receipt
+handle. Queued messages and their visibility survive restarts. Use `GET` and
+`DELETE /admin/v1/sqs-queues/{queue}/messages` on the admin listener to inspect
+or purge both waiting and in-flight messages.
+
+### Configure CORS for browser uploads
+
+Use the same DNS name and port in the S3 SDK and the browser when generating
+presigned URLs. For a shared endpoint such as `http://s3.localhost:19090`, set
+`SQRZL_S3_PATH_STYLE_ONLY=true` and enable path-style addressing in the SDK.
+With Compose, publish `19090:9000` and map `s3.localhost:host-gateway` in the
+application container's `extra_hosts`.
+
+Initialize simple rules with `SQRZL_BUCKET_CORS_ORIGINS=http://localhost:5173`
+for buckets from `SQRZL_BUCKET_LIST`. To customize a bucket's rules, use `GET`,
+`PUT` or `DELETE /admin/v1/buckets/{bucket}/cors`. PUT accepts
+`{"rules":[{"allowed_origins":["http://localhost:5173"],"allowed_methods":["PUT"],"allowed_headers":["*"],"expose_headers":["ETag"],"max_age_seconds":300}]}`.
+The S3 and admin APIs share the same saved configuration.
 
 ## MCP and usage diagnostics
 
@@ -415,6 +449,29 @@ checksum leaves the session retriable. Successful JSON object resources expose
 the server-calculated `crc32c`. Current-generation JSON metadata, media, and
 delete selectors must equal the stored generation; historical generation access
 remains outside the accepted subset.
+
+To inject a fault into an application's usual S3, SES or Twilio SDK call,
+first arm it through `POST /admin/v1/failpoints` on the admin listener:
+
+```json
+{
+  "provider": "ses",
+  "operation": "SendEmail",
+  "match": {"recipient": "retry@example.test"},
+  "failure": "TooManyRequests",
+  "times": 1
+}
+```
+
+For S3, filter by bucket and optionally the decoded key's `key_prefix`.
+For SES and Twilio, filter by recipient. Omitted filters match all requests
+handled by the supported operations on that provider. The oldest matching
+rule with remaining uses wins. Set `times` to `"until_cleared"` for a rule
+that stays active within the process. Use `GET /admin/v1/failpoints` for counts
+and `GET /admin/v1/failpoints/history` for recent hits. Delete a rule by ID or
+delete the collection to clear all rules. Responses carry
+`x-sqrzl-failpoint-applied`. When a post-commit response is lost, the hit remains
+available in admin history.
 
 Tests can request one deterministic adverse response with
 `x-sqrzl-failpoint`:

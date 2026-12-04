@@ -32,7 +32,10 @@ pub fn matches_path(path: &str) -> bool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DestinationRequest {
-    callback_url: String,
+    callback_url: Option<String>,
+    queue: Option<String>,
+    #[serde(default)]
+    raw_delivery: bool,
     #[serde(default)]
     event_types: Vec<SesEventType>,
 }
@@ -67,11 +70,29 @@ where
             )),
             Method::PUT => {
                 let payload = read_json::<DestinationRequest, _>(request).await?;
-                validate_destination_url(&payload.callback_url)?;
+                if payload.callback_url.is_none() && payload.queue.is_none() {
+                    return Err(Error::InvalidRequest(
+                        "Set callback_url, queue, or both".into(),
+                    ));
+                }
+                if payload.raw_delivery && payload.queue.is_none() {
+                    return Err(Error::InvalidRequest(
+                        "raw_delivery requires a queue".into(),
+                    ));
+                }
+                if let Some(url) = &payload.callback_url {
+                    validate_destination_url(url)?;
+                }
+                if let Some(queue) = &payload.queue {
+                    sqrzl_messaging::mail::queues::validate_name(queue)?;
+                    tokio::task::block_in_place(|| mail.ses_queues()?.ensure(queue))?;
+                }
                 let now = chrono::Utc::now();
                 let destination = mail.put_ses_event_destination(&SesEventDestination {
                     configuration_set: name,
                     callback_url: payload.callback_url,
+                    queue: payload.queue,
+                    raw_delivery: payload.raw_delivery,
                     event_types: payload.event_types,
                     created_at: now,
                     updated_at: now,

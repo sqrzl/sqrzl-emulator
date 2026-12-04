@@ -5512,6 +5512,41 @@
         ]
       }
     },
+    "sdk-tests/test_sms_sdk.py::test_twilio_sdk_recipient_failpoint_is_one_shot": {
+      "provider": "twilio",
+      "operations": [
+        "CreateMessage"
+      ],
+      "checks": [
+        "positive",
+        "negative",
+        "native-error"
+      ],
+      "auth_mode": "native-if-messaging-auth-lane",
+      "scope": "The Twilio SDK observes one admin-armed throttle for the selected recipient and only the successful retry is captured.",
+      "operation_checks": {
+        "CreateMessage": [
+          "positive",
+          "negative",
+          "native-error"
+        ]
+      },
+      "operation_ids": [
+        "twilio.CreateMessage.post.form"
+      ],
+      "operation_id_aliases": {
+        "CreateMessage": [
+          "twilio.CreateMessage.post.form"
+        ]
+      },
+      "operation_id_checks": {
+        "twilio.CreateMessage.post.form": [
+          "positive",
+          "negative",
+          "native-error"
+        ]
+      }
+    },
     "sdk-tests/test_sms_sdk.py::test_twilio_messages_sdk_with_api_key": {
       "provider": "twilio",
       "operations": [
@@ -5664,6 +5699,70 @@
           "condition"
         ],
         "gcs.CopyObject.post.json": [
+          "positive"
+        ]
+      }
+    },
+    "sdk-tests/test_email_sdk.py::test_ses_sdk_consumes_one_admin_failpoint_for_the_matching_recipient": {
+      "provider": "ses",
+      "operations": [
+        "SendEmail"
+      ],
+      "checks": [
+        "positive",
+        "negative",
+        "native-error"
+      ],
+      "auth_mode": "native-if-auth-lane",
+      "scope": "A signed SES Simple send receives one admin-armed throttling response for the selected recipient, then succeeds without a duplicate capture.",
+      "operation_checks": {
+        "SendEmail": [
+          "positive",
+          "negative",
+          "native-error"
+        ]
+      },
+      "operation_ids": [
+        "ses.SendEmail.post.Simple"
+      ],
+      "operation_id_aliases": {
+        "SendEmail": [
+          "ses.SendEmail.post.Simple"
+        ]
+      },
+      "operation_id_checks": {
+        "ses.SendEmail.post.Simple": [
+          "positive",
+          "negative",
+          "native-error"
+        ]
+      }
+    },
+    "sdk-tests/test_email_sdk.py::test_ses_events_deliver_to_sqs_sdk_with_visibility_and_batch_ack": {
+      "provider": "ses",
+      "operations": [
+        "SendEmail"
+      ],
+      "checks": [
+        "positive"
+      ],
+      "auth_mode": "native-if-auth-lane",
+      "scope": "A captured SES Simple send supplies the identity for local SQS consumer checks through boto3. SQS is a separate bounded consumer API.",
+      "operation_checks": {
+        "SendEmail": [
+          "positive"
+        ]
+      },
+      "operation_ids": [
+        "ses.SendEmail.post.Simple"
+      ],
+      "operation_id_aliases": {
+        "SendEmail": [
+          "ses.SendEmail.post.Simple"
+        ]
+      },
+      "operation_id_checks": {
+        "ses.SendEmail.post.Simple": [
           "positive"
         ]
       }

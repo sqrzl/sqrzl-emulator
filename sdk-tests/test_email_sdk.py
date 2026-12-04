@@ -70,7 +70,7 @@ def _admin_json_request(
     )
     with opener.open(request) as response:
         payload = response.read()
-    return json.loads(payload)
+    return json.loads(payload) if payload else {}
 
 
 def _list_mailbox_messages(server, mailbox: str) -> list[dict[str, Any]]:
@@ -196,6 +196,115 @@ def test_ses_sdk_send(sqrzl_server):
     assert detail["attachments"] == [
         {"filename": "sdk.txt", "content_type": "text/plain", "size": 14}
     ]
+
+
+
+def test_ses_sdk_consumes_one_admin_failpoint_for_the_matching_recipient(sqrzl_server):
+    sqrzl_server.require_provider("ses")
+    boto3 = pytest.importorskip("boto3")
+    from botocore.config import Config
+    from botocore.exceptions import ClientError
+
+    recipient, subject = _mailbox_subject("failpoint")
+    unrelated, _ = _mailbox_subject("unrelated")
+    ses = boto3.client(
+        "sesv2",
+        endpoint_url=sqrzl_server.api_url,
+        aws_access_key_id=sqrzl_server.access_key_id,
+        aws_secret_access_key=sqrzl_server.secret_access_key,
+        region_name="us-east-1",
+        config=Config(signature_version="s3v4", retries={"total_max_attempts": 1}),
+    )
+    args = {
+        "FromEmailAddress": "sender@example.com",
+        "Content": {"Simple": {"Subject": {"Data": subject}, "Body": {"Text": {"Data": "retry"}}}},
+    }
+    rule = _admin_json_request(
+        sqrzl_server, "/admin/v1/failpoints", "POST",
+        {"provider": "ses", "operation": "SendEmail", "match": {"recipient": recipient},
+         "failure": "TooManyRequests", "times": 1},
+    )
+    try:
+        assert ses.send_email(Destination={"ToAddresses": [unrelated]}, **args)["MessageId"]
+        with pytest.raises(ClientError) as error:
+            ses.send_email(Destination={"ToAddresses": [recipient]}, **args)
+        assert error.value.response["Error"]["Code"] == "TooManyRequestsException"
+        assert error.value.response["ResponseMetadata"]["HTTPHeaders"]["x-sqrzl-failpoint-applied"] == "TooManyRequests"
+        assert _list_mailbox_messages(sqrzl_server, recipient) == []
+        assert ses.send_email(Destination={"ToAddresses": [recipient]}, **args)["MessageId"]
+        assert len(_list_mailbox_messages(sqrzl_server, recipient)) == 1
+        hits = _admin_json_request(sqrzl_server, "/admin/v1/failpoints/history")["items"]
+        assert [hit["recipient"] for hit in hits if hit["id"] == rule["id"]] == [recipient]
+    finally:
+        _admin_json_request(sqrzl_server, f"/admin/v1/failpoints/{rule['id']}", "DELETE")
+
+
+def test_ses_events_deliver_to_sqs_sdk_with_visibility_and_batch_ack(sqrzl_server):
+    sqrzl_server.require_provider("ses")
+    boto3 = pytest.importorskip("boto3")
+    from botocore.config import Config
+    from concurrent.futures import ThreadPoolExecutor
+
+    mailbox, subject = _mailbox_subject("ses-sqs")
+    aws = {
+        "endpoint_url": sqrzl_server.api_url,
+        "aws_access_key_id": sqrzl_server.access_key_id,
+        "aws_secret_access_key": sqrzl_server.secret_access_key,
+        "region_name": "us-east-1",
+    }
+    ses = boto3.client("sesv2", **aws, config=Config(signature_version="s3v4"))
+    sqs = boto3.client("sqs", **aws)
+    queue = f"ses-events-{os.urandom(6).hex()}"
+    admin_destination = "/admin/v1/ses-event-destinations/sqrzl-events"
+    admin_messages = f"/admin/v1/sqs-queues/{queue}/messages"
+    _admin_json_request(
+        sqrzl_server, admin_destination, "PUT", {"queue": queue, "event_types": ["Bounce"]},
+    )
+    try:
+        url = sqs.get_queue_url(QueueName=queue)["QueueUrl"]
+        sent = ses.send_email(
+            FromEmailAddress="sender@example.com",
+            Destination={"ToAddresses": [mailbox]},
+            ConfigurationSetName="sqrzl-events",
+            Content={"Simple": {"Subject": {"Data": subject}, "Body": {"Text": {"Data": "bounce"}}}},
+        )
+        event = {"message_id": sent["MessageId"], "event_type": "Bounce", "request_id": queue}
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            poll = executor.submit(sqs.receive_message, QueueUrl=url, WaitTimeSeconds=5, MaxNumberOfMessages=10)
+            published = _admin_json_request(sqrzl_server, "/admin/v1/ses-events", "POST", event)
+            first = poll.result(timeout=7)["Messages"][0]
+        notification = json.loads(first["Body"])
+        assert notification == published["notification"]
+        assert json.loads(notification["Message"])["mail"]["messageId"] == sent["MessageId"]
+        assert sqs.receive_message(QueueUrl=url).get("Messages", []) == []
+        assert _admin_json_request(sqrzl_server, admin_messages)["items"][0]["state"] == "in_flight"
+        sqs.change_message_visibility(QueueUrl=url, ReceiptHandle=first["ReceiptHandle"], VisibilityTimeout=0)
+        again = sqs.receive_message(QueueUrl=url, MessageSystemAttributeNames=["ApproximateReceiveCount"])["Messages"][0]
+        assert again["MessageId"] == first["MessageId"]
+        assert again["ReceiptHandle"] != first["ReceiptHandle"]
+        assert again["Attributes"]["ApproximateReceiveCount"] == "2"
+        batch = sqs.delete_message_batch(QueueUrl=url, Entries=[
+            {"Id": "stale", "ReceiptHandle": first["ReceiptHandle"]},
+            {"Id": "latest", "ReceiptHandle": again["ReceiptHandle"]},
+        ])
+        assert [entry["Id"] for entry in batch["Successful"]] == ["latest"]
+        assert batch["Failed"][0]["Code"] == "ReceiptHandleIsInvalid"
+        replay = _admin_json_request(sqrzl_server, "/admin/v1/ses-events", "POST", event)
+        assert replay["event_id"] == published["event_id"]
+        assert _admin_json_request(sqrzl_server, admin_messages)["items"] == []
+        _admin_json_request(sqrzl_server, admin_destination, "PUT", {"queue": queue, "raw_delivery": True})
+        event["request_id"] += "-raw"
+        raw = _admin_json_request(sqrzl_server, "/admin/v1/ses-events", "POST", event)
+        message = sqs.receive_message(QueueUrl=url)["Messages"][0]
+        assert json.loads(message["Body"]) == raw["record"]
+        sqs.delete_message(QueueUrl=url, ReceiptHandle=message["ReceiptHandle"])
+        event["request_id"] += "-purge"
+        _admin_json_request(sqrzl_server, "/admin/v1/ses-events", "POST", event)
+        _admin_json_request(sqrzl_server, admin_messages, "DELETE")
+        assert sqs.receive_message(QueueUrl=url).get("Messages", []) == []
+    finally:
+        _admin_json_request(sqrzl_server, admin_messages, "DELETE")
+        _admin_json_request(sqrzl_server, admin_destination, "DELETE")
 
 
 def test_ses_sdk_tags_configuration_set_and_event_publishing(sqrzl_server):

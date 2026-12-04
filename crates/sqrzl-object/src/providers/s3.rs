@@ -2,7 +2,7 @@ use super::ProviderAdapter;
 use crate::auth::AuthConfig;
 use crate::body::Body;
 use crate::server::{
-    handle_s3_request, RequestExt as Request, ResponseBuilder, RouteMatch, Router,
+    handle_routed_s3_request, RequestExt as Request, ResponseBuilder, RouteMatch, Router,
 };
 use crate::storage::Storage;
 use http::{HeaderMap, Method, StatusCode, Uri};
@@ -12,7 +12,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-pub struct S3Adapter;
+pub struct S3Adapter {
+    path_style_only: bool,
+}
 
 pub(crate) fn incomplete_body_response() -> Response<Body> {
     let req_id = crate::utils::headers::generate_request_id();
@@ -40,7 +42,19 @@ impl Default for S3Adapter {
 impl S3Adapter {
     #[must_use]
     pub fn new() -> Self {
-        Self
+        Self::with_path_style_only(false)
+    }
+
+    pub(crate) fn with_path_style_only(path_style_only: bool) -> Self {
+        Self { path_style_only }
+    }
+
+    fn route(&self, req: &Request) -> RouteMatch {
+        Router::route_from_parts(
+            req.method(),
+            req.path(),
+            req.host().filter(|_| !self.path_style_only),
+        )
     }
 }
 
@@ -68,7 +82,7 @@ impl ProviderAdapter for S3Adapter {
     }
 
     fn validate_request_framing(&self, req: &Request) -> Option<Response<Body>> {
-        let object_put = matches!(Router::route(req), RouteMatch::ObjectPut(_, _))
+        let object_put = matches!(self.route(req), RouteMatch::ObjectPut(_, _))
             && req.header("x-amz-copy-source").is_none()
             && ![
                 "acl",
@@ -117,8 +131,118 @@ impl ProviderAdapter for S3Adapter {
         auth_config: Arc<AuthConfig>,
         req: Request,
     ) -> Pin<Box<dyn Future<Output = Result<Response<Body>, String>> + Send + 'a>> {
-        Box::pin(async move { handle_s3_request(storage, auth_config, req).await })
+        Box::pin(async move {
+            let route = self.route(&req);
+            handle_routed_s3_request(storage, auth_config, req, route).await
+        })
     }
+}
+
+pub(super) fn failpoint_target<'a>(
+    req: &Request,
+    route: &'a RouteMatch,
+) -> Option<sqrzl_core::failpoints::Target<'a>> {
+    use RouteMatch::{
+        BucketDelete, BucketGet, BucketHead, BucketPost, BucketPut, InvalidObjectPath, ListBuckets,
+        NotFound, ObjectDelete, ObjectGet, ObjectHead, ObjectPost, ObjectPut,
+    };
+    let (bucket, key) = match route {
+        ListBuckets => (None, None),
+        BucketGet(bucket) | BucketPut(bucket) | BucketDelete(bucket) | BucketHead(bucket)
+        | BucketPost(bucket) => (Some(bucket.as_str()), None),
+        ObjectGet(bucket, key)
+        | ObjectPut(bucket, key)
+        | ObjectDelete(bucket, key)
+        | ObjectHead(bucket, key)
+        | ObjectPost(bucket, key) => (Some(bucket.as_str()), Some(key.as_str())),
+        InvalidObjectPath | NotFound => return None,
+    };
+    Some(sqrzl_core::failpoints::Target {
+        provider: sqrzl_core::failpoints::Provider::S3,
+        operation: failpoint_operation(req, route),
+        bucket,
+        key,
+        recipients: &[],
+        mutation: matches!(*req.method(), Method::PUT | Method::POST | Method::DELETE),
+    })
+}
+
+fn failpoint_operation(req: &Request, route: &RouteMatch) -> Option<&'static str> {
+    let query = |name| req.has_query_param(name);
+    let object_subresource = [
+        "acl",
+        "attributes",
+        "legal-hold",
+        "retention",
+        "tagging",
+        "torrent",
+    ]
+    .into_iter()
+    .any(query);
+    let bucket_subresource = [
+        "acl",
+        "lifecycle",
+        "location",
+        "object-lock",
+        "policy",
+        "requestPayment",
+        "tagging",
+        "versioning",
+        "website",
+    ]
+    .into_iter()
+    .any(query);
+    Some(match route {
+        RouteMatch::ListBuckets => "ListBuckets",
+        RouteMatch::BucketGet(_) if query("cors") => "GetBucketCors",
+        RouteMatch::BucketGet(_) if query("versions") => "ListObjectVersions",
+        RouteMatch::BucketGet(_) if query("uploads") => "ListMultipartUploads",
+        RouteMatch::BucketGet(_) if bucket_subresource => return None,
+        RouteMatch::BucketGet(_) if req.query_param("list-type") == Some("2") => "ListObjectsV2",
+        RouteMatch::BucketGet(_) => "ListObjects",
+        RouteMatch::BucketPut(_) if query("cors") => "PutBucketCors",
+        RouteMatch::BucketPut(_) if !bucket_subresource => "CreateBucket",
+        RouteMatch::BucketDelete(_) if query("cors") => "DeleteBucketCors",
+        RouteMatch::BucketDelete(_) if !bucket_subresource => "DeleteBucket",
+        RouteMatch::BucketHead(_) => "HeadBucket",
+        RouteMatch::BucketPost(_) if query("delete") => "DeleteObjects",
+        RouteMatch::BucketPost(_) => "PostObject",
+        RouteMatch::ObjectGet(..) if query("uploadId") => "ListParts",
+        RouteMatch::ObjectGet(..) if !object_subresource => "GetObject",
+        RouteMatch::ObjectPut(..) => {
+            let copy = req.header("x-amz-copy-source").is_some();
+            match (query("uploadId"), copy) {
+                (true, true) => "UploadPartCopy",
+                (true, false) => "UploadPart",
+                (false, true) => "CopyObject",
+                (false, false) if !object_subresource => "PutObject",
+                (false, false) => return None,
+            }
+        }
+        RouteMatch::ObjectDelete(..) if query("uploadId") => "AbortMultipartUpload",
+        RouteMatch::ObjectDelete(..) if !object_subresource => "DeleteObject",
+        RouteMatch::ObjectHead(..) => "HeadObject",
+        RouteMatch::ObjectPost(..) if query("uploads") => "CreateMultipartUpload",
+        RouteMatch::ObjectPost(..) if query("uploadId") => "CompleteMultipartUpload",
+        _ => return None,
+    })
+}
+
+pub(super) fn failpoint_error(status: StatusCode, name: &'static str) -> Response<Body> {
+    let request_id = crate::utils::headers::generate_request_id();
+    let host_id = crate::utils::headers::generate_request_id();
+    let body = crate::utils::xml::error_xml_with_host_id(
+        name,
+        "Sqrzl deterministic failpoint",
+        &request_id,
+        &host_id,
+    );
+    ResponseBuilder::new(status)
+        .content_type("application/xml; charset=utf-8")
+        .header("x-amz-request-id", &request_id)
+        .header("x-amz-id-2", &host_id)
+        .body_str(&body)
+        .build()
 }
 
 #[cfg(test)]

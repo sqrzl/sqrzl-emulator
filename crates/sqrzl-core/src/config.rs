@@ -314,6 +314,14 @@ impl Config {
         Self::startup_bucket_names_from_env_with(|name| env::var(name).ok())
     }
 
+    /// Whether the S3 listener should always take the bucket from the path.
+    #[must_use]
+    pub fn s3_path_style_only_from_env() -> bool {
+        env::var("SQRZL_S3_PATH_STYLE_ONLY")
+            .as_deref()
+            .is_ok_and(parse_bool_env)
+    }
+
     /// Load the configured logging format from the environment.
     ///
     /// Unknown values fall back to human-readable text logs.

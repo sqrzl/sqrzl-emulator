@@ -377,6 +377,23 @@ async fn handle_ui_request(
         return Ok(resp);
     }
 
+    if super::admin_queues::matches_path(&path) {
+        if !admin_request_is_authorized(&req, &config, &admin_session) {
+            return Ok(admin_unauthorized_response());
+        }
+        let response = super::admin_queues::handle_request(mail.as_ref(), &req);
+        return Ok(response.unwrap_or_else(|error| super::admin::error_response(&error)));
+    }
+
+    if super::admin_failpoints::matches_path(&path) {
+        if !admin_request_is_authorized(&req, &config, &admin_session) {
+            return Ok(admin_unauthorized_response());
+        }
+        let response =
+            super::admin_failpoints::handle_request(&config.runtime.failpoints, req).await;
+        return Ok(response.unwrap_or_else(|error| super::admin::error_response(&error)));
+    }
+
     if crate::api::admin_mail_events::matches_path(&path) {
         if !admin_request_is_authorized(&req, &config, &admin_session) {
             return Ok(admin_unauthorized_response());

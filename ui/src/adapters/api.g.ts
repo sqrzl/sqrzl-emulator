@@ -125,6 +125,41 @@ export function createAdapter(client: FetchClient): {
     options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
   ) => Promise<FetchResponse<Acl>>;
   /**
+   * Remove the S3 bucket CORS configuration
+   *
+   * @param bucketName - Bucket name. Use 3-63 lowercase letters, numbers, and hyphens.
+   * @param options - Request options (signal, timeout, operationId)
+   * @returns Promise resolving to FetchResponse<boolean>
+   */
+  deleteBucketCors: (
+    bucketName: string,
+    options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+  ) => Promise<FetchResponse<boolean>>;
+  /**
+   * Read S3 bucket CORS rules as JSON
+   *
+   * @param bucketName - Bucket name. Use 3-63 lowercase letters, numbers, and hyphens.
+   * @param options - Request options (signal, timeout, operationId)
+   * @returns Promise resolving to FetchResponse<BucketCors>
+   */
+  getBucketCors: (
+    bucketName: string,
+    options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+  ) => Promise<FetchResponse<BucketCors>>;
+  /**
+   * Replace S3 bucket CORS rules
+   *
+   * @param bucketName - Bucket name. Use 3-63 lowercase letters, numbers, and hyphens.
+   * @param body - Request body
+   * @param options - Request options (signal, timeout, operationId)
+   * @returns Promise resolving to FetchResponse<BucketCors>
+   */
+  putBucketCors: (
+    bucketName: string,
+    body: BucketCors,
+    options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+  ) => Promise<FetchResponse<BucketCors>>;
+  /**
    * Delete bucket lifecycle configuration
    *
    * @param bucketName - Bucket name. Use 3-63 lowercase letters, numbers, and hyphens.
@@ -412,6 +447,61 @@ export function createAdapter(client: FetchClient): {
     options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
   ) => Promise<FetchResponse<VersioningStatus>>;
   /**
+   * Arm a failure for matching SDK requests
+   *
+   * @param body - Request body
+   * @param options - Request options (signal, timeout, operationId)
+   * @returns Promise resolving to FetchResponse<ArmedFailpoint>
+   */
+  armFailpoint: (
+    body: FailpointRule,
+    options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+  ) => Promise<FetchResponse<ArmedFailpoint>>;
+  /**
+   * Clear all rules
+   *
+   * @param options - Request options (signal, timeout, operationId)
+   * @returns Promise resolving to FetchResponse<boolean>
+   */
+  clearFailpoints: (options?: {
+    signal?: AbortSignal;
+    timeout?: number;
+    operationId?: string;
+  }) => Promise<FetchResponse<boolean>>;
+  /**
+   * List failpoint rules and fire counts
+   *
+   * @param options - Request options (signal, timeout, operationId)
+   * @returns Promise resolving to FetchResponse<{ items: Array<ArmedFailpoint> }>
+   */
+  listFailpoints: (options?: {
+    signal?: AbortSignal;
+    timeout?: number;
+    operationId?: string;
+  }) => Promise<FetchResponse<{ items: Array<ArmedFailpoint> }>>;
+  /**
+   * Clear one rule
+   *
+   * @param id - id parameter
+   * @param options - Request options (signal, timeout, operationId)
+   * @returns Promise resolving to FetchResponse<boolean>
+   */
+  clearFailpoint: (
+    id: string,
+    options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+  ) => Promise<FetchResponse<boolean>>;
+  /**
+   * List recent requests matched by failpoint rules
+   *
+   * @param options - Request options (signal, timeout, operationId)
+   * @returns Promise resolving to FetchResponse<{ items: Array<FailpointHit> }>
+   */
+  listFailpointHits: (options?: {
+    signal?: AbortSignal;
+    timeout?: number;
+    operationId?: string;
+  }) => Promise<FetchResponse<{ items: Array<FailpointHit> }>>;
+  /**
    * List captured mailboxes
    *
    * @param query - Query parameters
@@ -523,7 +613,7 @@ export function createAdapter(client: FetchClient): {
     options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
   ) => Promise<FetchResponse<SesEventDestination>>;
   /**
-   * Deliver a configuration set's events to an allowlisted HTTP callback
+   * Deliver a configuration set's events to an HTTP callback, an SQS queue, or both
    *
    * @param configurationSet - configurationSet parameter
    * @param body - Request body
@@ -559,6 +649,30 @@ export function createAdapter(client: FetchClient): {
     body: SimulateSesEventRequest,
     options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
   ) => Promise<FetchResponse<SesEventRecord>>;
+  /**
+   * Inspect waiting and in-flight SES queue messages
+   *
+   * @param queue - queue parameter
+   * @param query - Query parameters
+   * @param options - Request options (signal, timeout, operationId)
+   * @returns Promise resolving to FetchResponse<SesQueueMessages>
+   */
+  listSesQueueMessages: (
+    queue: string,
+    query?: { limit?: number; next?: string },
+    options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+  ) => Promise<FetchResponse<SesQueueMessages>>;
+  /**
+   * Purge waiting and in-flight messages
+   *
+   * @param queue - queue parameter
+   * @param options - Request options (signal, timeout, operationId)
+   * @returns Promise resolving to FetchResponse<boolean>
+   */
+  purgeSesQueue: (
+    queue: string,
+    options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+  ) => Promise<FetchResponse<boolean>>;
   /**
    * Create a linked retry attempt without overwriting callback history
    *
@@ -825,6 +939,50 @@ export function createAdapter(client: FetchClient): {
       };
       return client.put(
         `/admin/v1/buckets/${encodeURIComponent(String(bucketName))}/acl`,
+        body,
+        undefined,
+        finalOptions
+      );
+    },
+    deleteBucketCors: (
+      bucketName: string,
+      options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+    ): Promise<FetchResponse<boolean>> => {
+      const finalOptions = {
+        ...options,
+        operationId: options?.operationId ?? 'deleteBucketCors',
+      };
+      return client.del(
+        `/admin/v1/buckets/${encodeURIComponent(String(bucketName))}/cors`,
+        undefined,
+        finalOptions
+      );
+    },
+    getBucketCors: (
+      bucketName: string,
+      options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+    ): Promise<FetchResponse<BucketCors>> => {
+      const finalOptions = {
+        ...options,
+        operationId: options?.operationId ?? 'getBucketCors',
+      };
+      return client.get(
+        `/admin/v1/buckets/${encodeURIComponent(String(bucketName))}/cors`,
+        undefined,
+        finalOptions
+      );
+    },
+    putBucketCors: (
+      bucketName: string,
+      body: BucketCors,
+      options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+    ): Promise<FetchResponse<BucketCors>> => {
+      const finalOptions = {
+        ...options,
+        operationId: options?.operationId ?? 'putBucketCors',
+      };
+      return client.put(
+        `/admin/v1/buckets/${encodeURIComponent(String(bucketName))}/cors`,
         body,
         undefined,
         finalOptions
@@ -1171,6 +1329,67 @@ export function createAdapter(client: FetchClient): {
         finalOptions
       );
     },
+    armFailpoint: (
+      body: FailpointRule,
+      options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+    ): Promise<FetchResponse<ArmedFailpoint>> => {
+      const finalOptions = {
+        ...options,
+        operationId: options?.operationId ?? 'armFailpoint',
+      };
+      return client.post(`/admin/v1/failpoints`, body, undefined, finalOptions);
+    },
+    clearFailpoints: (options?: {
+      signal?: AbortSignal;
+      timeout?: number;
+      operationId?: string;
+    }): Promise<FetchResponse<boolean>> => {
+      const finalOptions = {
+        ...options,
+        operationId: options?.operationId ?? 'clearFailpoints',
+      };
+      return client.del(`/admin/v1/failpoints`, undefined, finalOptions);
+    },
+    listFailpoints: (options?: {
+      signal?: AbortSignal;
+      timeout?: number;
+      operationId?: string;
+    }): Promise<FetchResponse<{ items: Array<ArmedFailpoint> }>> => {
+      const finalOptions = {
+        ...options,
+        operationId: options?.operationId ?? 'listFailpoints',
+      };
+      return client.get(`/admin/v1/failpoints`, undefined, finalOptions);
+    },
+    clearFailpoint: (
+      id: string,
+      options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+    ): Promise<FetchResponse<boolean>> => {
+      const finalOptions = {
+        ...options,
+        operationId: options?.operationId ?? 'clearFailpoint',
+      };
+      return client.del(
+        `/admin/v1/failpoints/${encodeURIComponent(String(id))}`,
+        undefined,
+        finalOptions
+      );
+    },
+    listFailpointHits: (options?: {
+      signal?: AbortSignal;
+      timeout?: number;
+      operationId?: string;
+    }): Promise<FetchResponse<{ items: Array<FailpointHit> }>> => {
+      const finalOptions = {
+        ...options,
+        operationId: options?.operationId ?? 'listFailpointHits',
+      };
+      return client.get(
+        `/admin/v1/failpoints/history`,
+        undefined,
+        finalOptions
+      );
+    },
     listMailboxes: (
       query?: { next?: string; limit?: number; search?: string },
       options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
@@ -1342,6 +1561,35 @@ export function createAdapter(client: FetchClient): {
         operationId: options?.operationId ?? 'simulateSesEvent',
       };
       return client.post(`/admin/v1/ses-events`, body, undefined, finalOptions);
+    },
+    listSesQueueMessages: (
+      queue: string,
+      query?: { limit?: number; next?: string },
+      options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+    ): Promise<FetchResponse<SesQueueMessages>> => {
+      const finalOptions = {
+        ...options,
+        operationId: options?.operationId ?? 'listSesQueueMessages',
+      };
+      const queryString = query ? buildQueryParams(query) : '';
+      const url =
+        `/admin/v1/sqs-queues/${encodeURIComponent(String(queue))}/messages` +
+        (queryString ? '?' + queryString : '');
+      return client.get(url, undefined, finalOptions);
+    },
+    purgeSesQueue: (
+      queue: string,
+      options?: { signal?: AbortSignal; timeout?: number; operationId?: string }
+    ): Promise<FetchResponse<boolean>> => {
+      const finalOptions = {
+        ...options,
+        operationId: options?.operationId ?? 'purgeSesQueue',
+      };
+      return client.del(
+        `/admin/v1/sqs-queues/${encodeURIComponent(String(queue))}/messages`,
+        undefined,
+        finalOptions
+      );
     },
     retryTextCallback: (
       attemptId: string,
@@ -1548,6 +1796,28 @@ export type AdminSessionResponse = {
   username: string | null;
 };
 
+/** ArmedFailpoint schema */
+export type ArmedFailpoint = FailpointRule & {
+  fired: number;
+  id: string;
+  remaining: number | null;
+};
+
+/** BucketCors schema */
+export interface BucketCors {
+  rules: Array<BucketCorsRule>;
+}
+
+/** BucketCorsRule schema */
+export type BucketCorsRule = {
+  allowed_headers?: Array<string>;
+  allowed_methods: Array<'GET' | 'PUT' | 'HEAD' | 'POST' | 'DELETE'>;
+  allowed_origins: Array<string>;
+  expose_headers?: Array<string>;
+  id?: string;
+  max_age_seconds?: number;
+};
+
 /** BucketDetails schema */
 export type BucketDetails = BucketInfo;
 
@@ -1587,6 +1857,48 @@ export type Expiration = {
   days: number | null;
   expired_object_delete_marker: boolean | null;
 };
+
+/** FailpointFailure schema */
+export type FailpointFailure =
+  | 'ServerBusy'
+  | 'OperationTimedOut'
+  | 'RequestTimeout'
+  | 'TooManyRequests'
+  | 'BadGateway'
+  | 'GatewayTimeout'
+  | 'InternalServerError'
+  | 'timeout-before-commit'
+  | 'timeout-after-commit'
+  | 'response-loss-after-commit';
+
+/** FailpointHit schema */
+export interface FailpointHit {
+  bucket: string | null;
+  failure: FailpointFailure;
+  fired_at: string;
+  id: string;
+  key: string | null;
+  operation: string | null;
+  provider: FailpointProvider;
+  recipient: string | null;
+}
+
+/** FailpointProvider schema */
+export type FailpointProvider = 's3' | 'ses' | 'twilio';
+
+/** FailpointRule schema */
+export interface FailpointRule {
+  delay_ms?: number | null;
+  failure: FailpointFailure;
+  match?: {
+    bucket?: string | null;
+    key_prefix?: string | null;
+    recipient?: string | null;
+  };
+  operation?: string | null;
+  provider: FailpointProvider;
+  times?: number | 'until_cleared';
+}
 
 /** Grant schema */
 export type Grant = {
@@ -1808,10 +2120,7 @@ export type PolicyStatementDocument = {
 };
 
 /** PutSesEventDestinationRequest schema */
-export type PutSesEventDestinationRequest = {
-  callback_url: string;
-  event_types?: Array<SesEventType>;
-};
+export type PutSesEventDestinationRequest = any | any;
 
 /** PutTextDestinationRequest schema */
 export type PutTextDestinationRequest = { callback_url: string };
@@ -1830,10 +2139,12 @@ export type SesCallbackAttempt = {
 
 /** SesEventDestination schema */
 export type SesEventDestination = {
-  callback_url: string;
+  callback_url?: string;
   configuration_set: string;
   created_at: string;
   event_types: Array<SesEventType>;
+  queue?: string;
+  raw_delivery?: boolean;
   updated_at: string;
 };
 
@@ -1845,6 +2156,7 @@ export type SesEventRecord = {
   event_type: SesEventType;
   message_id: string;
   notification: Record<string, any>;
+  queue?: { name: string; raw_delivery: boolean };
   record: Record<string, any>;
   request_id?: string;
   state?: 'pending' | 'completed';
@@ -1859,6 +2171,21 @@ export type SesEventType =
   | 'Reject'
   | 'DeliveryDelay'
   | 'Rendering Failure';
+
+/** SesQueueMessage schema */
+export interface SesQueueMessage {
+  body: string;
+  id: string;
+  receive_count: number;
+  state: 'waiting' | 'in_flight';
+  visible_at_ms: number;
+}
+
+/** SesQueueMessages schema */
+export interface SesQueueMessages {
+  items: Array<SesQueueMessage>;
+  next: string | null;
+}
 
 /** SimulateSesEventRequest schema */
 export type SimulateSesEventRequest = {

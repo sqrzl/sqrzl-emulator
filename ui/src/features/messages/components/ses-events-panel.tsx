@@ -151,8 +151,14 @@ export default function SesEventsPanel({
             <Show when={!destination.pending && !destination.error}>
               <p>
                 {destination.value
-                  ? `Current destination: ${destination.value.callback_url}`
-                  : 'No callback destination configured.'}
+                  ? `Current destination: ${[
+                      destination.value.callback_url,
+                      destination.value.queue &&
+                        `SQS queue ${destination.value.queue}`,
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}`
+                  : 'No event destination configured.'}
               </p>
               <Show when={destination.value}>
                 <p>
@@ -170,10 +176,6 @@ export default function SesEventsPanel({
                   }
                 />
               </Field>
-              <p>
-                Saving subscribes this destination to all seven supported event
-                types.
-              </p>
               <Block direction="row" gap="sm">
                 <Button
                   disabled={
@@ -188,7 +190,10 @@ export default function SesEventsPanel({
                           destination.value?.callback_url ??
                           ''
                         ).trim(),
-                        event_types: eventTypes,
+                        queue: destination.value?.queue,
+                        raw_delivery: destination.value?.raw_delivery,
+                        event_types:
+                          destination.value?.event_types ?? eventTypes,
                       });
                       setCallbackUrl(null);
                       destination.refresh();

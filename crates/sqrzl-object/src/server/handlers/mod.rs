@@ -1,4 +1,6 @@
-use super::http::{Request, ResponseBuilder, RouteMatch, Router};
+#[cfg(test)]
+use super::http::Router;
+use super::http::{Request, ResponseBuilder, RouteMatch};
 use crate::auth::AuthConfig;
 use crate::body::Body;
 use crate::services::xml_error_response;
@@ -11,7 +13,7 @@ use std::sync::Arc;
 mod acl;
 mod auth;
 mod bucket;
-mod cors;
+pub(super) mod cors;
 mod object;
 
 #[allow(unused_imports)]
@@ -71,12 +73,22 @@ fn s3_foreign_history_conflict_response(req_id: &str) -> Response<Body> {
     )
 }
 
+#[cfg(test)]
 pub async fn handle_request(
     storage: Arc<dyn Storage>,
     auth_config: Arc<AuthConfig>,
     req: Request,
 ) -> Result<Response<Body>, String> {
     let route = Router::route(&req);
+    handle_routed_request(storage, auth_config, req, route).await
+}
+
+pub async fn handle_routed_request(
+    storage: Arc<dyn Storage>,
+    auth_config: Arc<AuthConfig>,
+    req: Request,
+    route: RouteMatch,
+) -> Result<Response<Body>, String> {
     let req_id = header_utils::generate_request_id();
 
     match route {

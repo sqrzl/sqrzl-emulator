@@ -378,32 +378,79 @@ impl MailAdapter for SesEmailAdapter {
                     )));
                 }
             }
-            let message_id =
-                match mail.capture_provider_message(&generate_message_id(), message, &[]) {
-                    Ok(message_id) => message_id,
-                    Err(error @ (Error::CaptureTooLarge | Error::AttachmentCaptureTooLarge)) => {
-                        return Ok(Self::error_response(
-                            StatusCode::PAYLOAD_TOO_LARGE,
-                            "RequestEntityTooLarge",
-                            &error.to_string(),
-                        ));
-                    }
-                    Err(crate::error::Error::InvalidRequest(message)) => {
-                        return Ok(Self::invalid_request_response(&message));
-                    }
-                    Err(err) => return Err(err.to_string()),
-                };
+            Self::capture_message(mail.as_ref(), &auth_config, message).await
+        })
+    }
+}
 
-            Ok(ResponseBuilder::new(StatusCode::OK)
-                .content_type("application/json")
-                .body(
-                    serde_json::json!({
-                        "MessageId": message_id,
-                    })
-                    .to_string()
-                    .into_bytes(),
-                )
-                .build())
+impl SesEmailAdapter {
+    async fn capture_message(
+        mail: &dyn MailStore,
+        auth_config: &AuthConfig,
+        message: Message,
+    ) -> Result<Response<Body>, String> {
+        let armed = {
+            let recipients = message
+                .recipients()
+                .into_iter()
+                .map(|address| address.email.as_str())
+                .collect::<Vec<_>>();
+            auth_config
+                .runtime
+                .failpoints
+                .claim(&sqrzl_core::failpoints::Target {
+                    provider: sqrzl_core::failpoints::Provider::Ses,
+                    operation: Some("SendEmail"),
+                    bucket: None,
+                    key: None,
+                    recipients: &recipients,
+                    mutation: true,
+                })
+        };
+        if let Some(applied) = &armed {
+            if let Some(response) = applied
+                .before(|status, code| {
+                    let code = if code == "TooManyRequests" {
+                        "TooManyRequestsException"
+                    } else {
+                        code
+                    };
+                    Self::error_response(status, code, "Sqrzl deterministic failpoint")
+                })
+                .await
+            {
+                return Ok(response);
+            }
+        }
+        let message_id = match mail.capture_provider_message(&generate_message_id(), message, &[]) {
+            Ok(message_id) => message_id,
+            Err(error @ (Error::CaptureTooLarge | Error::AttachmentCaptureTooLarge)) => {
+                return Ok(Self::error_response(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "RequestEntityTooLarge",
+                    &error.to_string(),
+                ));
+            }
+            Err(crate::error::Error::InvalidRequest(message)) => {
+                return Ok(Self::invalid_request_response(&message));
+            }
+            Err(err) => return Err(err.to_string()),
+        };
+
+        let response = ResponseBuilder::new(StatusCode::OK)
+            .content_type("application/json")
+            .body(
+                serde_json::json!({
+                    "MessageId": message_id,
+                })
+                .to_string()
+                .into_bytes(),
+            )
+            .build();
+        Ok(if let Some(applied) = armed {
+            applied.after(response).await
+        } else {
+            response
         })
     }
 }

@@ -12,6 +12,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+mod queues;
+
 const RECORDS: &str = "record/";
 const RECORD_TAILS: &str = "tail/";
 const ORDER: &str = "order/";
@@ -28,6 +30,7 @@ static DATABASES: OnceLock<Databases> = OnceLock::new();
 pub(super) struct EventIndex {
     database: Engine,
     writer: Mutex<()>,
+    changed: tokio::sync::Notify,
     #[cfg(test)]
     root: PathBuf,
 }
@@ -95,6 +98,7 @@ impl FilesystemMailStore {
             let index = Arc::new(EventIndex {
                 database: open_engine(&options, LEASE_RECOVERY_TIMEOUT).map_err(error)?,
                 writer: Mutex::new(()),
+                changed: tokio::sync::Notify::new(),
                 #[cfg(test)]
                 root: root.clone(),
             });
@@ -165,6 +169,11 @@ impl EventIndex {
         if create_only && prior.is_some() {
             return Ok(prior);
         }
+        let enqueue = event.state == crate::mail::ses_events::SesEventState::Completed
+            && prior.as_ref().is_some_and(|prior| {
+                prior.state == crate::mail::ses_events::SesEventState::Pending
+            })
+            && queues::enqueue(&mut write, event)?;
         if let Some(prior) = prior {
             write
                 .delete(format!("{ORDER}{}", order_key(&prior)).into_bytes())
@@ -203,6 +212,9 @@ impl EventIndex {
             crash_point("before_commit");
         }
         write.commit(WriteOptions::sync()).map_err(error)?;
+        if enqueue {
+            self.changed.notify_waiters();
+        }
         #[cfg(test)]
         crash_point("after_commit");
         Ok(None)
@@ -322,6 +334,46 @@ mod tests {
     fn sample(id: &str) -> SesEventRecord {
         serde_json::from_value(serde_json::json!({"event_id":id,"message_id":"message","event_type":"Delivery","created_at":Utc::now(),"state":"pending","record":{},"notification":{}})).unwrap()
     }
+    #[test]
+    fn should_recover_in_flight_queue_messages_after_reopening_the_store() {
+        // Arrange
+        let root = std::env::temp_dir().join(format!("sqrzl-ses-queue-{}", uuid::Uuid::new_v4()));
+        let store = FilesystemMailStore::open(&root).unwrap();
+        let queues = store.ses_queues().unwrap();
+        queues.ensure("mail-events").unwrap();
+        let mut event = sample("queue-event");
+        event.queue = Some(crate::mail::ses_events::SesQueueDelivery {
+            name: "mail-events".into(),
+            raw_delivery: false,
+        });
+        store.claim_ses_event(&event).unwrap();
+        event.state = crate::mail::ses_events::SesEventState::Completed;
+        store.record_ses_event(&event).unwrap();
+        let received = queues
+            .receive("mail-events", 1, 30)
+            .unwrap()
+            .messages
+            .pop()
+            .unwrap();
+        let receipt = received.receipt_handle.unwrap();
+        drop(queues);
+        drop(store);
+        // Act
+        let reopened = FilesystemMailStore::open(&root).unwrap();
+        let queues = reopened.ses_queues().unwrap();
+        let hidden = queues.receive("mail-events", 1, 30).unwrap();
+        let deleted = queues.delete_batch("mail-events", &[&receipt]).unwrap();
+        let empty = queues.inspect("mail-events", None, 1).unwrap();
+        // Assert
+        assert!(hidden.messages.is_empty());
+        assert!(hidden.next_visible_at_ms.is_some());
+        assert_eq!(deleted, [true]);
+        assert!(empty.is_empty());
+        drop(queues);
+        drop(reopened);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     #[ignore = "subprocess worker invoked by event index crash qualification"]
     fn should_exit_at_event_index_commit_boundary() {

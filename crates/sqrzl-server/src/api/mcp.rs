@@ -705,11 +705,11 @@ fn tool_specs() -> Vec<ToolSpec> {
         ),
         tool!(
             "mail_ses_event_destination_set",
-            "Deliver SES event records for a configuration set to an allowlisted HTTP callback as SNS notifications.",
+            "Deliver SES event records for a configuration set to an allowlisted HTTP callback, an SQS queue, or both.",
             "sqrzl:write",
             "PUT",
             "/admin/v1/ses-event-destinations/{configuration_set}",
-            r#"{"type":"object","properties":{"configuration_set":{"type":"string"},"callback_url":{"type":"string"},"event_types":{"type":"array","items":{"type":"string","enum":["Send","Delivery","Bounce","Complaint","Reject","DeliveryDelay","Rendering Failure"]}}},"required":["configuration_set","callback_url"]}"#
+            r#"{"type":"object","properties":{"configuration_set":{"type":"string"},"callback_url":{"type":"string"},"queue":{"type":"string"},"raw_delivery":{"type":"boolean"},"event_types":{"type":"array","items":{"type":"string","enum":["Send","Delivery","Bounce","Complaint","Reject","DeliveryDelay","Rendering Failure"]}}},"required":["configuration_set"]}"#
         ),
         tool!(
             "mail_ses_event_destination_delete",
