@@ -423,6 +423,37 @@ async fn assert_prometheus_metrics(server: &LiveServer) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn should_allow_tokenless_mcp_with_provider_credentials() {
+    // Arrange
+    let config = sqrzl_emulator::Config::from_env_with(|name| match name {
+        "SQRZL_ACCESS_KEY_ID" => Some("local-user".into()),
+        "SQRZL_SECRET_ACCESS_KEY" => Some(uuid::Uuid::new_v4().to_string()),
+        _ => None,
+    });
+    let server = LiveServer::start_admin(config).await;
+
+    // Act
+    let mcp = post_mcp(
+        &server,
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"local-client","version":"1.0"}}}),
+        &[],
+    )
+    .await;
+    let admin = server
+        .request_without_default_auth(
+            Request::builder()
+                .uri(format!("{}/admin/v1/buckets", server.base_url))
+                .body(Body::default())
+                .unwrap(),
+        )
+        .await;
+
+    // Assert
+    assert_eq!(mcp.status(), StatusCode::OK);
+    assert_eq!(admin.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn should_advertise_oauth_metadata() {
     // Arrange
     let server = LiveServer::start_admin(auth_enabled("oauth-user", "oauth-secret")).await;

@@ -273,6 +273,7 @@ pub fn auth_enabled_with_admin_bypass(key: &str, secret: &str) -> Config {
 
 fn protected_mcp_config() -> sqrzl_emulator::config::McpConfig {
     sqrzl_emulator::config::McpConfig {
+        auth_enabled: true,
         resource_url: Some("http://localhost:9001/mcp".to_string()),
         authorization_server: Some("https://auth.example.test".to_string()),
         issuer: Some("https://auth.example.test/".to_string()),
