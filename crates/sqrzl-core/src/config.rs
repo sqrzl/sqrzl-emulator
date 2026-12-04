@@ -161,10 +161,9 @@ impl Config {
         let smtp_port = lookup(ENV_SQRZL_SMTP_PORT)
             .and_then(|s| s.parse::<u16>().ok())
             .unwrap_or(DEFAULT_SQRZL_SMTP_PORT);
+        let configured_mcp_auth = lookup(ENV_SQRZL_MCP_AUTH_ENABLED);
         let mcp = McpConfig {
-            auth_enabled: lookup(ENV_SQRZL_MCP_AUTH_ENABLED)
-                .as_deref()
-                .is_some_and(parse_bool_env),
+            auth_enabled: false,
             resource_url: lookup(ENV_SQRZL_MCP_RESOURCE_URL),
             authorization_server: lookup(ENV_SQRZL_MCP_AUTHORIZATION_SERVER),
             issuer: lookup(ENV_SQRZL_MCP_ISSUER),
@@ -198,7 +197,7 @@ impl Config {
 
         let enforce_auth = access_key_id.is_some() && secret_access_key.is_some();
 
-        Self {
+        let mut config = Self {
             access_key_id,
             secret_access_key,
             enforce_auth,
@@ -237,7 +236,12 @@ impl Config {
             }),
             vendor_credentials,
             mcp,
-        }
+        };
+        // Honor an explicit setting and keep existing resource servers protected.
+        config.mcp.auth_enabled = configured_mcp_auth
+            .as_deref()
+            .map_or_else(|| config.mcp_oauth_settings_present(), parse_bool_env);
+        config
     }
 
     /// Load configuration defaults without validation. Runtime entry points
@@ -398,7 +402,7 @@ impl Config {
     /// Whether MCP must use OAuth bearer authentication.
     #[must_use]
     pub fn mcp_auth_enforced(&self) -> bool {
-        self.mcp.auth_enabled || self.mcp_oauth_settings_present()
+        self.mcp.auth_enabled
     }
 
     /// Validate the protected MCP resource-server configuration.
@@ -408,7 +412,6 @@ impl Config {
     /// Returns an error when authentication is enabled without complete OAuth settings
     /// or when a configured URL is invalid.
     pub fn validate_mcp_config(&self) -> std::result::Result<(), String> {
-        // Complete OAuth settings also keep previously configured MCP deployments protected.
         if !self.mcp_auth_enforced() {
             return Ok(());
         }
@@ -1004,6 +1007,40 @@ mod tests {
         assert!(config.admin_auth_enforced());
         assert!(!config.mcp_auth_enforced());
     }
+    #[test]
+    fn should_honor_explicit_mcp_auth_over_complete_oauth_settings() {
+        // Arrange
+        let oauth_lookup = |name: &str| {
+            Some(
+                match name {
+                    ENV_SQRZL_MCP_RESOURCE_URL | ENV_SQRZL_MCP_AUDIENCE => {
+                        "http://localhost:9001/mcp"
+                    }
+                    ENV_SQRZL_MCP_AUTHORIZATION_SERVER | ENV_SQRZL_MCP_ISSUER => {
+                        "https://auth.example.test"
+                    }
+                    ENV_SQRZL_MCP_JWKS_URL => "https://auth.example.test/jwks",
+                    _ => return None,
+                }
+                .to_string(),
+            )
+        };
+
+        // Act
+        let inferred = Config::from_env_with(oauth_lookup);
+        let disabled = Config::from_env_with(|name| {
+            if name == ENV_SQRZL_MCP_AUTH_ENABLED {
+                Some("false".into())
+            } else {
+                oauth_lookup(name)
+            }
+        });
+
+        // Assert
+        assert!(inferred.mcp_auth_enforced());
+        assert!(!disabled.mcp_auth_enforced());
+    }
+
     #[test]
     fn should_reject_incomplete_generic_credentials() {
         // Arrange

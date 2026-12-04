@@ -157,7 +157,7 @@ policy. Vendor credentials and resource settings use their provider prefix
 | `OCI_KEY_FINGERPRINT` | OCI API signing-key fingerprint | Unset | Final component of the accepted OCI request-signing key ID. |
 | `OCI_PUBLIC_KEY_PATH` | Readable PKCS#1 or PKCS#8 RSA public-key PEM path | Unset | Public key used to verify OCI RSA-SHA256 request signatures. |
 | `SQRZL_ADMIN_AUTH_DISABLED` | `1`, `true`, `yes`, or `on` (case-insensitive) enable it; every other value is false | `false` | Keeps the UI and `/admin/v1` in open mode while provider API authentication remains enabled. |
-| `SQRZL_MCP_AUTH_ENABLED` | Boolean (`1`, `true`, `yes`, or `on`) | `false` | Requires OAuth bearer tokens for `/mcp`. A complete OAuth configuration also enables protection. Provider and admin credentials are independent. |
+| `SQRZL_MCP_AUTH_ENABLED` | Boolean (`1`, `true`, `yes`, or `on`) | `false` | Requires OAuth bearer tokens for `/mcp`. When unset, a complete OAuth configuration enables protection. Set explicitly to `false` to disable it. |
 | `SQRZL_MCP_RESOURCE_URL` | Absolute HTTP(S) URL with path exactly `/mcp` | Unset | Canonical protected-resource URI. Required when MCP auth is enabled. |
 | `SQRZL_MCP_AUTHORIZATION_SERVER` | Absolute HTTP(S) URL | Unset | External authorization server advertised in protected-resource metadata. Sqrzl does not issue tokens. |
 | `SQRZL_MCP_ISSUER` | JWT issuer string | Unset | Exact `iss` value required in OAuth access tokens. |
@@ -276,8 +276,8 @@ Local MCP accepts connections without a token by default, including when
 provider signing and admin sign-in are enabled. Bind the UI port to loopback
 for local use. To protect MCP separately, set `SQRZL_MCP_AUTH_ENABLED=true`
 and configure the external issuer, audience, resource URL, authorization
-server and JWKS URL. Existing complete OAuth configurations also keep MCP
-protected. The scopes are `sqrzl:read` for discovery and reads,
+server and JWKS URL. A complete OAuth configuration enables protection when
+the flag is unset. Set it to `false` for a token-free local session. The scopes are `sqrzl:read` for discovery and reads,
 `sqrzl:write` for mutations.
 Protected-resource metadata is available at
 `/.well-known/oauth-protected-resource/mcp`. Browser-cookie sessions continue
