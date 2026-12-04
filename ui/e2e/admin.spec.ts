@@ -193,7 +193,7 @@ test('SES admin configures a destination, simulates delivery and retains history
       .getByRole('button', { name: 'Confirm removal', exact: true })
       .click();
     await expect(
-      panel.getByText('No callback destination configured.', { exact: true })
+      panel.getByText('No event destination configured.', { exact: true })
     ).toBeVisible();
     await expect(panel.getByText(/Callback: succeeded/)).toBeVisible();
   } finally {
