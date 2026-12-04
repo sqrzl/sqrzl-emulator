@@ -131,6 +131,43 @@ pub struct McpConfig {
     pub allowed_origins: Vec<String>,
 }
 
+impl McpConfig {
+    fn from_env(lookup: &mut impl FnMut(&str) -> Option<String>) -> Self {
+        let configured_mcp_auth = lookup(ENV_SQRZL_MCP_AUTH_ENABLED);
+        let mut mcp = Self {
+            auth_enabled: false,
+            resource_url: lookup(ENV_SQRZL_MCP_RESOURCE_URL),
+            authorization_server: lookup(ENV_SQRZL_MCP_AUTHORIZATION_SERVER),
+            issuer: lookup(ENV_SQRZL_MCP_ISSUER),
+            audience: lookup(ENV_SQRZL_MCP_AUDIENCE),
+            jwks_url: lookup(ENV_SQRZL_MCP_JWKS_URL),
+            allowed_hosts: lookup(ENV_SQRZL_MCP_ALLOWED_HOSTS)
+                .map(|value| parse_csv(&value))
+                .unwrap_or_default(),
+            allowed_origins: lookup(ENV_SQRZL_MCP_ALLOWED_ORIGINS)
+                .map(|value| parse_csv(&value))
+                .unwrap_or_default(),
+        };
+        // Honor an explicit setting and keep existing resource servers protected.
+        mcp.auth_enabled = configured_mcp_auth
+            .as_deref()
+            .map_or_else(|| mcp.oauth_settings_present(), parse_bool_env);
+        mcp
+    }
+
+    fn oauth_settings_present(&self) -> bool {
+        [
+            &self.resource_url,
+            &self.authorization_server,
+            &self.issuer,
+            &self.audience,
+            &self.jwks_url,
+        ]
+        .into_iter()
+        .all(|setting| setting.as_deref().is_some_and(|value| !value.is_empty()))
+    }
+}
+
 impl Config {
     pub fn from_env_with<F>(mut lookup: F) -> Self
     where
@@ -161,21 +198,7 @@ impl Config {
         let smtp_port = lookup(ENV_SQRZL_SMTP_PORT)
             .and_then(|s| s.parse::<u16>().ok())
             .unwrap_or(DEFAULT_SQRZL_SMTP_PORT);
-        let configured_mcp_auth = lookup(ENV_SQRZL_MCP_AUTH_ENABLED);
-        let mcp = McpConfig {
-            auth_enabled: false,
-            resource_url: lookup(ENV_SQRZL_MCP_RESOURCE_URL),
-            authorization_server: lookup(ENV_SQRZL_MCP_AUTHORIZATION_SERVER),
-            issuer: lookup(ENV_SQRZL_MCP_ISSUER),
-            audience: lookup(ENV_SQRZL_MCP_AUDIENCE),
-            jwks_url: lookup(ENV_SQRZL_MCP_JWKS_URL),
-            allowed_hosts: lookup(ENV_SQRZL_MCP_ALLOWED_HOSTS)
-                .map(|value| parse_csv(&value))
-                .unwrap_or_default(),
-            allowed_origins: lookup(ENV_SQRZL_MCP_ALLOWED_ORIGINS)
-                .map(|value| parse_csv(&value))
-                .unwrap_or_default(),
-        };
+        let mcp = McpConfig::from_env(&mut lookup);
         let vendor_credentials = VendorCredentials {
             azure_account: lookup(ENV_AZURE_ACCOUNT),
             azure_account_key: lookup(ENV_AZURE_ACCOUNT_KEY),
@@ -197,7 +220,7 @@ impl Config {
 
         let enforce_auth = access_key_id.is_some() && secret_access_key.is_some();
 
-        let mut config = Self {
+        Self {
             access_key_id,
             secret_access_key,
             enforce_auth,
@@ -236,12 +259,7 @@ impl Config {
             }),
             vendor_credentials,
             mcp,
-        };
-        // Honor an explicit setting and keep existing resource servers protected.
-        config.mcp.auth_enabled = configured_mcp_auth
-            .as_deref()
-            .map_or_else(|| config.mcp_oauth_settings_present(), parse_bool_env);
-        config
+        }
     }
 
     /// Load configuration defaults without validation. Runtime entry points
@@ -452,30 +470,7 @@ impl Config {
 
     #[must_use]
     pub fn mcp_oauth_settings_present(&self) -> bool {
-        self.mcp
-            .resource_url
-            .as_deref()
-            .is_some_and(|value| !value.is_empty())
-            && self
-                .mcp
-                .authorization_server
-                .as_deref()
-                .is_some_and(|value| !value.is_empty())
-            && self
-                .mcp
-                .issuer
-                .as_deref()
-                .is_some_and(|value| !value.is_empty())
-            && self
-                .mcp
-                .audience
-                .as_deref()
-                .is_some_and(|value| !value.is_empty())
-            && self
-                .mcp
-                .jwks_url
-                .as_deref()
-                .is_some_and(|value| !value.is_empty())
+        self.mcp.oauth_settings_present()
     }
 
     #[must_use]
