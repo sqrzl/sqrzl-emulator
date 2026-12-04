@@ -554,6 +554,10 @@ impl MailStore for FilesystemMailStore {
         Ok(())
     }
 
+    fn ses_queues(&self) -> Result<std::sync::Arc<dyn super::queues::QueueStore>> {
+        Ok(self.event_index()?)
+    }
+
     fn put_ses_event_destination(
         &self,
         destination: &SesEventDestination,
@@ -1107,7 +1111,9 @@ mod tests {
                         store
                             .put_ses_event_destination(&SesEventDestination {
                                 configuration_set: "concurrent".to_string(),
-                                callback_url: format!("http://localhost/{worker}/{index}"),
+                                callback_url: Some(format!("http://localhost/{worker}/{index}")),
+                                queue: None,
+                                raw_delivery: false,
                                 event_types: Vec::new(),
                                 created_at: now,
                                 updated_at: now,

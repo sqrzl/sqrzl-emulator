@@ -18,6 +18,7 @@ pub(super) enum BucketResource {
     Acl,
     Policy,
     Lifecycle,
+    Cors,
     MultipartUploads,
     MultipartUpload {
         upload_id: String,
@@ -86,6 +87,7 @@ fn parse_bucket_resource(remainder: Option<&str>, path: &str) -> Result<BucketRe
         "acl" => Ok(BucketResource::Acl),
         "policy" => Ok(BucketResource::Policy),
         "lifecycle" => Ok(BucketResource::Lifecycle),
+        "cors" => Ok(BucketResource::Cors),
         "multipart-uploads" => Ok(BucketResource::MultipartUploads),
         "objects" => Ok(BucketResource::Objects),
         _ if remainder.starts_with("multipart-uploads/") => {

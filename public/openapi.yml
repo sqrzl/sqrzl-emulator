@@ -32,6 +32,8 @@ tags:
     description: Captured email mailbox and message inspection operations.
   - name: Texts
     description: Bidirectional SMS and MMS inspection and simulation operations.
+  - name: Failpoints
+    description: Process-local provider fault injection for tests.
 paths:
   /auth/login:
     post:
@@ -427,6 +429,62 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+  /buckets/{bucketName}/cors:
+    get:
+      tags: [Buckets]
+      operationId: getBucketCors
+      summary: Read S3 bucket CORS rules as JSON
+      parameters:
+        - $ref: '#/components/parameters/BucketName'
+      responses:
+        '200':
+          description: CORS rules. An unconfigured bucket returns an empty array.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BucketCors'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Buckets]
+      operationId: putBucketCors
+      summary: Replace S3 bucket CORS rules
+      parameters:
+        - $ref: '#/components/parameters/BucketName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BucketCors'
+      responses:
+        '200':
+          description: New CORS rules.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BucketCors'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Buckets]
+      operationId: deleteBucketCors
+      summary: Remove the S3 bucket CORS configuration
+      parameters:
+        - $ref: '#/components/parameters/BucketName'
+      responses:
+        '204':
+          description: CORS removed.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /buckets/{bucketName}/multipart-uploads:
     get:
       parameters:
@@ -1203,7 +1261,7 @@ paths:
     put:
       tags: [Mail]
       operationId: putSesEventDestination
-      summary: Deliver a configuration set's events to an allowlisted HTTP callback
+      summary: Deliver a configuration set's events to an HTTP callback, an SQS queue, or both
       parameters:
         - $ref: '#/components/parameters/SesConfigurationSet'
       requestBody:
@@ -1238,6 +1296,126 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+  /sqs-queues/{queue}/messages:
+    get:
+      tags: [Mail]
+      operationId: listSesQueueMessages
+      summary: Inspect waiting and in-flight SES queue messages
+      parameters:
+        - $ref: '#/components/parameters/SqsQueueName'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Next'
+      responses:
+        '200':
+          description: A page of messages.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SesQueueMessages'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Mail]
+      operationId: purgeSesQueue
+      summary: Purge waiting and in-flight messages
+      parameters:
+        - $ref: '#/components/parameters/SqsQueueName'
+      responses:
+        '204':
+          description: Queue purged.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /failpoints:
+    get:
+      tags: [Failpoints]
+      operationId: listFailpoints
+      summary: List failpoint rules and fire counts
+      responses:
+        '200':
+          description: Failpoint rules.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ArmedFailpoint'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [Failpoints]
+      operationId: armFailpoint
+      summary: Arm a failure for matching SDK requests
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FailpointRule'
+      responses:
+        '201':
+          description: Rule armed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArmedFailpoint'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    delete:
+      tags: [Failpoints]
+      operationId: clearFailpoints
+      summary: Clear all rules
+      responses:
+        '204':
+          description: Rules cleared.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /failpoints/{id}:
+    delete:
+      tags: [Failpoints]
+      operationId: clearFailpoint
+      summary: Clear one rule
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Rule cleared.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /failpoints/history:
+    get:
+      tags: [Failpoints]
+      operationId: listFailpointHits
+      summary: List recent requests matched by failpoint rules
+      responses:
+        '200':
+          description: Recent failpoint hits.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/FailpointHit'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /ses-events:
     get:
       tags: [Mail]
@@ -1304,6 +1482,13 @@ components:
       name: sqrzl_admin_session
       description: HttpOnly JWT session cookie issued by /auth/login.
   parameters:
+    SqsQueueName:
+      name: queue
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{1,80}$'
     SesConfigurationSet:
       name: configurationSet
       in: path
@@ -2258,16 +2443,124 @@ components:
         - Reject
         - DeliveryDelay
         - Rendering Failure
+    BucketCors:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/BucketCorsRule'
+    BucketCorsRule:
+      type: object
+      required: [allowed_origins, allowed_methods]
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          maxLength: 255
+        allowed_origins:
+          type: array
+          items: { type: string }
+        allowed_methods:
+          type: array
+          items:
+            type: string
+            enum: [GET, PUT, HEAD, POST, DELETE]
+        allowed_headers:
+          type: array
+          items: { type: string }
+        expose_headers:
+          type: array
+          items: { type: string }
+        max_age_seconds:
+          type: integer
+          minimum: 0
+    SesQueueMessages:
+      type: object
+      required: [items, next]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SesQueueMessage'
+        next:
+          type: [string, 'null']
+    SesQueueMessage:
+      type: object
+      required: [id, body, receive_count, visible_at_ms, state]
+      properties:
+        id: { type: string, format: uuid }
+        body: { type: string }
+        receive_count: { type: integer, minimum: 0 }
+        visible_at_ms: { type: integer, format: int64 }
+        state: { type: string, enum: [waiting, in_flight] }
+    FailpointProvider:
+      type: string
+      enum: [s3, ses, twilio]
+    FailpointFailure:
+      type: string
+      enum: [ServerBusy, OperationTimedOut, RequestTimeout, TooManyRequests, BadGateway, GatewayTimeout, InternalServerError, timeout-before-commit, timeout-after-commit, response-loss-after-commit]
+    FailpointRule:
+      type: object
+      required: [provider, failure]
+      properties:
+        provider:
+          $ref: '#/components/schemas/FailpointProvider'
+        failure:
+          $ref: '#/components/schemas/FailpointFailure'
+        operation: { type: [string, 'null'] }
+        delay_ms: { type: [integer, 'null'], minimum: 0, maximum: 60000 }
+        times:
+          oneOf:
+            - { type: integer, minimum: 1 }
+            - { type: string, enum: [until_cleared] }
+        match:
+          type: object
+          properties:
+            bucket: { type: [string, 'null'] }
+            key_prefix: { type: [string, 'null'] }
+            recipient: { type: [string, 'null'] }
+    ArmedFailpoint:
+      allOf:
+        - $ref: '#/components/schemas/FailpointRule'
+        - type: object
+          required: [id, fired, remaining]
+          properties:
+            id: { type: string, format: uuid }
+            fired: { type: integer, minimum: 0 }
+            remaining: { type: [integer, 'null'], minimum: 0 }
+    FailpointHit:
+      type: object
+      required: [id, provider, failure, operation, bucket, key, recipient, fired_at]
+      properties:
+        id: { type: string, format: uuid }
+        provider:
+          $ref: '#/components/schemas/FailpointProvider'
+        failure:
+          $ref: '#/components/schemas/FailpointFailure'
+        operation: { type: [string, 'null'] }
+        bucket: { type: [string, 'null'] }
+        key: { type: [string, 'null'] }
+        recipient: { type: [string, 'null'] }
+        fired_at: { type: string, format: date-time }
     SesEventDestination:
       type: object
       additionalProperties: false
-      required: [configuration_set, callback_url, event_types, created_at, updated_at]
+      required: [configuration_set, event_types, created_at, updated_at]
       properties:
         configuration_set:
           type: string
         callback_url:
           type: string
           format: uri
+        queue:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,80}$'
+        raw_delivery:
+          type: boolean
+          default: false
         event_types:
           type: array
           items:
@@ -2281,11 +2574,19 @@ components:
     PutSesEventDestinationRequest:
       type: object
       additionalProperties: false
-      required: [callback_url]
+      anyOf:
+        - required: [callback_url]
+        - required: [queue]
       properties:
         callback_url:
           type: string
           format: uri
+        queue:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,80}$'
+        raw_delivery:
+          type: boolean
+          default: false
         event_types:
           type: array
           items:
@@ -2375,6 +2676,12 @@ components:
           additionalProperties: true
         callback:
           $ref: '#/components/schemas/SesCallbackAttempt'
+        queue:
+          type: object
+          required: [name, raw_delivery]
+          properties:
+            name: { type: string }
+            raw_delivery: { type: boolean }
         created_at:
           type: string
           format: date-time

@@ -30,6 +30,7 @@ pub(crate) enum PageTokenKind {
     TextConversations,
     TextMessages,
     SesEvents,
+    SqsMessages,
 }
 
 impl PageTokenKind {
@@ -44,6 +45,7 @@ impl PageTokenKind {
             Self::TextConversations => "text-conversations",
             Self::TextMessages => "text-messages",
             Self::SesEvents => "ses-events",
+            Self::SqsMessages => "sqs-messages",
         }
     }
 }

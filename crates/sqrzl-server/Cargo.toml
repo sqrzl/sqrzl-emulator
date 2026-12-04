@@ -17,6 +17,7 @@ chrono.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
+md5.workspace = true
 mime_guess.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true
@@ -40,7 +41,6 @@ flate2.workspace = true
 hex.workspace = true
 hmac.workspace = true
 hyper-util.workspace = true
-md5.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 sqrzl-storage = { workspace = true, features = ["test-support"] }

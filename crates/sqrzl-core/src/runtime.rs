@@ -36,6 +36,7 @@ pub struct RuntimeSnapshot {
     pub active_mcp_sessions: usize,
     pub active_connections: usize,
     pub active_requests: usize,
+    pub active_queue_polls: usize,
     pub active_probes: usize,
     pub reserved_bytes: usize,
     pub rejected_connections: u64,
@@ -48,6 +49,7 @@ pub struct RuntimeSnapshot {
 #[derive(Debug)]
 pub struct RuntimeControl {
     pub limits: RuntimeLimits,
+    pub failpoints: crate::failpoints::Failpoints,
     state: Mutex<RuntimeSnapshot>,
     shutdown: watch::Sender<bool>,
 }
@@ -61,6 +63,7 @@ impl RuntimeControl {
         let (shutdown, _) = watch::channel(false);
         Self {
             limits,
+            failpoints: crate::failpoints::Failpoints::default(),
             state: Mutex::default(),
             shutdown,
         }
@@ -105,7 +108,10 @@ impl RuntimeControl {
         tokio::time::timeout(self.drain_remaining(), async {
             loop {
                 let state = self.snapshot();
-                if state.active_requests == 0 && state.active_probes == 0 {
+                if state.active_requests == 0
+                    && state.active_queue_polls == 0
+                    && state.active_probes == 0
+                {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -144,13 +150,18 @@ impl RuntimeControl {
             bytes: 0,
             started: Instant::now(),
             status: AtomicU16::new(0),
-            probe: true,
+            kind: WorkKind::Probe,
         })
     }
     #[must_use]
     pub fn render_prometheus(&self) -> String {
         let state = self.snapshot();
         let mut text = format!("# TYPE sqrzl_active_connections gauge\nsqrzl_active_connections {}\n# TYPE sqrzl_active_requests gauge\nsqrzl_active_requests {}\nsqrzl_active_probes {}\nsqrzl_reserved_request_bytes {}\nsqrzl_rejected_requests_total {}\nsqrzl_rejected_connections_total {}\nsqrzl_draining {}\n", state.active_connections, state.active_requests, state.active_probes, state.reserved_bytes, state.rejected_requests, state.rejected_connections, u8::from(state.draining));
+        let _ = writeln!(
+            text,
+            "# TYPE sqrzl_active_queue_polls gauge\nsqrzl_active_queue_polls {}",
+            state.active_queue_polls
+        );
         for (class, count) in state.status_classes.into_iter().enumerate() {
             let _ = writeln!(
                 text,
@@ -173,9 +184,23 @@ impl RuntimeControl {
     }
     #[must_use]
     pub fn try_request(self: &Arc<Self>, bytes: usize) -> Option<WorkGuard> {
+        self.admit_request(bytes, WorkKind::Request)
+    }
+
+    /// SQS receives use their own request slots so they cannot block an event publisher.
+    #[must_use]
+    pub fn try_queue_poll(self: &Arc<Self>, bytes: usize) -> Option<WorkGuard> {
+        self.admit_request(bytes, WorkKind::QueuePoll)
+    }
+
+    fn admit_request(self: &Arc<Self>, bytes: usize, kind: WorkKind) -> Option<WorkGuard> {
         let mut state = self.state();
+        let active = match kind {
+            WorkKind::QueuePoll => state.active_queue_polls,
+            _ => state.active_requests,
+        };
         if state.draining
-            || state.active_requests >= self.limits.max_requests
+            || active >= self.limits.max_requests
             || bytes
                 > self
                     .limits
@@ -185,14 +210,17 @@ impl RuntimeControl {
             state.rejected_requests = state.rejected_requests.saturating_add(1);
             return None;
         }
-        state.active_requests += 1;
+        match kind {
+            WorkKind::QueuePoll => state.active_queue_polls += 1,
+            _ => state.active_requests += 1,
+        }
         state.reserved_bytes += bytes;
         Some(WorkGuard {
             control: self.clone(),
             bytes,
             started: Instant::now(),
             status: AtomicU16::new(0),
-            probe: false,
+            kind,
         })
     }
 }
@@ -218,12 +246,19 @@ impl Drop for ConnectionGuard {
         state.active_connections = state.active_connections.saturating_sub(1);
     }
 }
+#[derive(Clone, Copy)]
+enum WorkKind {
+    Request,
+    QueuePoll,
+    Probe,
+}
+
 pub struct WorkGuard {
     control: Arc<RuntimeControl>,
     bytes: usize,
     started: Instant,
     status: AtomicU16,
-    probe: bool,
+    kind: WorkKind,
 }
 impl WorkGuard {
     pub fn status(&self, status: http::StatusCode) {
@@ -233,11 +268,12 @@ impl WorkGuard {
 impl Drop for WorkGuard {
     fn drop(&mut self) {
         let mut state = self.control.state();
-        if self.probe {
-            state.active_probes = state.active_probes.saturating_sub(1);
-        } else {
-            state.active_requests = state.active_requests.saturating_sub(1);
-        }
+        let active = match self.kind {
+            WorkKind::Probe => &mut state.active_probes,
+            WorkKind::QueuePoll => &mut state.active_queue_polls,
+            WorkKind::Request => &mut state.active_requests,
+        };
+        *active = active.saturating_sub(1);
         state.reserved_bytes = state.reserved_bytes.saturating_sub(self.bytes);
         state.completed_requests = state.completed_requests.saturating_add(1);
         let class = usize::from(self.status.load(Ordering::Relaxed) / 100).min(5);

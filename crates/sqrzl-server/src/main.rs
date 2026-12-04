@@ -83,6 +83,9 @@ async fn run(config: Config) -> Result<()> {
     let startup_buckets = Config::startup_bucket_names_from_env();
 
     ensure_startup_buckets(storage.as_ref(), &startup_buckets)?;
+    if let Ok(origins) = std::env::var("SQRZL_BUCKET_CORS_ORIGINS") {
+        apply_startup_bucket_cors(storage.as_ref(), &startup_buckets, &origins)?;
+    }
 
     // Start lifecycle executor
     let lifecycle_executor =
@@ -117,6 +120,7 @@ async fn run(config: Config) -> Result<()> {
                 config.api_port,
                 metrics,
             )
+            .with_s3_path_style_only(Config::s3_path_style_only_from_env())
             .with_vault(vault)
             .start()
             .await
@@ -247,6 +251,37 @@ fn ensure_startup_buckets(
         }
     }
 
+    Ok(())
+}
+
+fn apply_startup_bucket_cors(
+    storage: &(impl BucketStore + ?Sized),
+    buckets: &[String],
+    origins: &str,
+) -> Result<()> {
+    use sqrzl_object::server::{get_bucket_cors, put_bucket_cors, CorsRule};
+
+    let allowed_origins: Vec<String> = origins
+        .split(',')
+        .map(str::trim)
+        .filter(|origin| !origin.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if allowed_origins.is_empty() {
+        return Ok(());
+    }
+    let rules = [CorsRule {
+        allowed_origins,
+        allowed_methods: ["GET", "PUT", "HEAD"].map(str::to_owned).into(),
+        allowed_headers: vec!["*".into()],
+        expose_headers: vec!["ETag".into()],
+        ..CorsRule::default()
+    }];
+    for bucket in buckets {
+        if get_bucket_cors(storage, bucket)?.is_empty() {
+            put_bucket_cors(storage, bucket, &rules)?;
+        }
+    }
     Ok(())
 }
 

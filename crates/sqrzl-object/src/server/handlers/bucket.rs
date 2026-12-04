@@ -1,6 +1,6 @@
 use super::acl;
 use super::auth::check_authorization;
-use super::cors;
+use super::cors::{self, S3_CORS_XML_KEY};
 use super::{
     foreign_data_protection_mode_active, s3_foreign_history_conflict,
     s3_foreign_history_conflict_response, ResponseBuilder,
@@ -20,13 +20,12 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 mod get;
-mod helpers;
+pub(super) mod helpers;
 mod put;
 
 use self::helpers::{
     apply_bucket_cors_headers, bucket_cors_snapshot, escape_xml_str, parse_delete_keys,
-    parse_multipart_form_upload, with_bucket_metadata, DeleteObjectEntry, S3_CORS_XML_KEY,
-    S3_WEBSITE_XML_KEY,
+    parse_multipart_form_upload, with_bucket_metadata, DeleteObjectEntry, S3_WEBSITE_XML_KEY,
 };
 pub use get::bucket_get_or_list_objects;
 pub use put::bucket_put;

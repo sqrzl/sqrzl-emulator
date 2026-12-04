@@ -8144,7 +8144,9 @@
           "sdk": [
             "sdk-tests/test_email_sdk.py::test_ses_sdk_send",
             "sdk-tests/test_messaging_acceptance.py::test_ses_native_auth_and_process_restart",
-            "sdk-tests/test_email_sdk.py::test_ses_sdk_tags_configuration_set_and_event_publishing"
+            "sdk-tests/test_email_sdk.py::test_ses_sdk_tags_configuration_set_and_event_publishing",
+            "sdk-tests/test_email_sdk.py::test_ses_sdk_consumes_one_admin_failpoint_for_the_matching_recipient",
+            "sdk-tests/test_email_sdk.py::test_ses_events_deliver_to_sqs_sdk_with_visibility_and_batch_ack"
           ]
         },
         "acceptance_gates": {
@@ -8419,7 +8421,8 @@
           "sdk": [
             "sdk-tests/test_messaging_acceptance.py::test_twilio_native_auth_and_body_boundary",
             "sdk-tests/test_sms_sdk.py::test_twilio_messages_sdk",
-            "sdk-tests/test_sms_sdk.py::test_twilio_messages_sdk_with_api_key"
+            "sdk-tests/test_sms_sdk.py::test_twilio_messages_sdk_with_api_key",
+            "sdk-tests/test_sms_sdk.py::test_twilio_sdk_recipient_failpoint_is_one_shot"
           ]
         },
         "acceptance_gates": {

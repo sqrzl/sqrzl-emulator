@@ -9,23 +9,119 @@ use quick_xml::escape::unescape;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
-const S3_CORS_XML_KEY: &str = "s3_cors_xml";
+use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
 
-#[derive(Default)]
-struct CorsRule {
-    allowed_origins: Vec<String>,
-    allowed_methods: Vec<String>,
-    allowed_headers: Vec<String>,
-    expose_headers: Vec<String>,
-    max_age_seconds: Option<String>,
+pub(crate) const S3_CORS_XML_KEY: &str = "s3_cors_xml";
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CorsRule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub allowed_origins: Vec<String>,
+    pub allowed_methods: Vec<String>,
+    #[serde(default)]
+    pub allowed_headers: Vec<String>,
+    #[serde(default)]
+    pub expose_headers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_age_seconds: Option<u32>,
 }
 
-enum CorsField {
-    AllowedOrigin,
-    AllowedMethod,
-    AllowedHeader,
-    ExposeHeader,
-    MaxAgeSeconds,
+/// Reads the same configuration used by S3 preflight and object responses.
+///
+/// # Errors
+/// Returns an error if the bucket is missing or the stored XML is invalid.
+pub fn get_bucket_cors(
+    storage: &(impl BucketStore + ?Sized),
+    bucket: &str,
+) -> crate::error::Result<Vec<CorsRule>> {
+    load_rules(storage, bucket)
+}
+
+/// Updates bucket CORS through the shared S3 metadata.
+///
+/// # Errors
+/// Returns an error for invalid rules, missing buckets, or failed storage writes.
+pub fn put_bucket_cors(
+    storage: &(impl BucketStore + ?Sized),
+    bucket: &str,
+    rules: &[CorsRule],
+) -> crate::error::Result<()> {
+    if rules.is_empty() || rules.len() > 100 {
+        return Err(crate::error::Error::InvalidRequest(
+            "CORS configuration requires between 1 and 100 rules".into(),
+        ));
+    }
+    let mut xml =
+        String::from(r#"<CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">"#);
+    for rule in rules {
+        if rule.allowed_origins.is_empty()
+            || rule.allowed_methods.is_empty()
+            || rule.allowed_methods.iter().any(|method| {
+                !matches!(method.as_str(), "GET" | "PUT" | "HEAD" | "POST" | "DELETE")
+            })
+            || rule.allowed_origins.iter().any(|origin| {
+                origin.is_empty()
+                    || origin.matches('*').count() > 1
+                    || http::HeaderValue::from_str(origin).is_err()
+            })
+            || rule.allowed_headers.iter().any(|header| {
+                header.matches('*').count() > 1
+                    || http::HeaderName::from_bytes(header.as_bytes()).is_err()
+            })
+            || rule
+                .expose_headers
+                .iter()
+                .any(|header| http::HeaderName::from_bytes(header.as_bytes()).is_err())
+            || rule
+                .id
+                .as_ref()
+                .is_some_and(|id| id.len() > 255 || id.chars().any(char::is_control))
+        {
+            return Err(crate::error::Error::InvalidRequest(
+                "Invalid CORS rule".into(),
+            ));
+        }
+        xml.push_str("<CORSRule>");
+        let fields = [
+            ("ID", rule.id.as_slice()),
+            ("AllowedOrigin", rule.allowed_origins.as_slice()),
+            ("AllowedMethod", rule.allowed_methods.as_slice()),
+            ("AllowedHeader", rule.allowed_headers.as_slice()),
+            ("ExposeHeader", rule.expose_headers.as_slice()),
+        ];
+        for (tag, values) in fields {
+            for value in values {
+                let escaped = quick_xml::escape::escape(value);
+                let _ = write!(xml, "<{tag}>{escaped}</{tag}>");
+            }
+        }
+        if let Some(age) = rule.max_age_seconds {
+            let _ = write!(xml, "<MaxAgeSeconds>{age}</MaxAgeSeconds>");
+        }
+        xml.push_str("</CORSRule>");
+    }
+    xml.push_str("</CORSConfiguration>");
+    super::bucket::helpers::with_bucket_metadata(storage, bucket, |metadata| {
+        metadata.insert(S3_CORS_XML_KEY.to_string(), xml);
+    })?;
+    Ok(())
+}
+
+/// Removes bucket CORS through the shared S3 metadata.
+///
+/// # Errors
+/// Returns an error if the bucket is missing or storage fails.
+pub fn delete_bucket_cors(
+    storage: &(impl BucketStore + ?Sized),
+    bucket: &str,
+) -> crate::error::Result<()> {
+    super::bucket::helpers::with_bucket_metadata(storage, bucket, |metadata| {
+        metadata.remove(S3_CORS_XML_KEY);
+    })?;
+    Ok(())
 }
 
 pub(super) fn is_preflight(req: &Request) -> bool {
@@ -132,8 +228,8 @@ fn apply_rule_headers(
                 &rule.allowed_headers.join(", "),
             );
         }
-        if let Some(max_age) = &rule.max_age_seconds {
-            builder = builder.header("Access-Control-Max-Age", max_age);
+        if let Some(max_age) = rule.max_age_seconds {
+            builder = builder.header("Access-Control-Max-Age", &max_age.to_string());
         }
     } else if !rule.expose_headers.is_empty() {
         builder = builder.header(
@@ -201,7 +297,7 @@ fn allowed_origin<'a>(rule: &CorsRule, origin: &'a str) -> Option<&'a str> {
 
     rule.allowed_origins
         .iter()
-        .find(|value| value.eq_ignore_ascii_case(origin))
+        .find(|value| wildcard_matches(value, origin))
         .map(|_| origin)
 }
 
@@ -229,8 +325,21 @@ fn allows_headers(rule: &CorsRule, requested_headers: Option<&str>) -> bool {
             && rule
                 .allowed_headers
                 .iter()
-                .any(|allowed| allowed.eq_ignore_ascii_case(header))
+                .any(|allowed| wildcard_matches(allowed, header))
     })
+}
+
+fn wildcard_matches(pattern: &str, value: &str) -> bool {
+    let Some((prefix, suffix)) = pattern.split_once('*') else {
+        return pattern.eq_ignore_ascii_case(value);
+    };
+    value.len() >= prefix.len() + suffix.len()
+        && value
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+        && value
+            .get(value.len() - suffix.len()..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
 }
 
 fn load_rules(
@@ -244,63 +353,54 @@ fn load_rules(
     parse_cors_rules(xml)
 }
 
-fn parse_cors_rules(xml: &str) -> Result<Vec<CorsRule>, crate::error::Error> {
+fn parse_cors_rules(xml: &str) -> crate::error::Result<Vec<CorsRule>> {
+    let xml_error = |error: quick_xml::Error| {
+        crate::error::Error::InvalidRequest(format!("Invalid CORS XML: {error}"))
+    };
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
-
-    let mut buf = Vec::new();
     let mut rules = Vec::new();
-    let mut current_rule: Option<CorsRule> = None;
-    let mut current_field: Option<CorsField> = None;
-
+    let mut current = None::<CorsRule>;
     loop {
-        match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(event)) => match event.name().as_ref() {
-                "CORSRule" => current_rule = Some(CorsRule::default()),
-                "AllowedOrigin" => current_field = Some(CorsField::AllowedOrigin),
-                "AllowedMethod" => current_field = Some(CorsField::AllowedMethod),
-                "AllowedHeader" => current_field = Some(CorsField::AllowedHeader),
-                "ExposeHeader" => current_field = Some(CorsField::ExposeHeader),
-                "MaxAgeSeconds" => current_field = Some(CorsField::MaxAgeSeconds),
-                _ => {}
-            },
-            Ok(Event::End(event)) => match event.name().as_ref() {
-                "CORSRule" => {
-                    if let Some(rule) = current_rule.take() {
-                        rules.push(rule);
-                    }
-                }
-                "AllowedOrigin" | "AllowedMethod" | "AllowedHeader" | "ExposeHeader"
-                | "MaxAgeSeconds" => current_field = None,
-                _ => {}
-            },
-            Ok(Event::Text(text)) => {
-                let Some(rule) = current_rule.as_mut() else {
-                    buf.clear();
+        match reader.read_event().map_err(xml_error)? {
+            Event::Start(event) if event.name().as_ref() == "CORSRule" => {
+                current = Some(CorsRule::default());
+            }
+            Event::Start(event) => {
+                let Some(rule) = current.as_mut() else {
                     continue;
                 };
-                let value = unescape(text.as_ref())
-                    .map_err(|err| crate::error::Error::InvalidRequest(err.to_string()))?
-                    .to_string();
-                match current_field {
-                    Some(CorsField::AllowedOrigin) => rule.allowed_origins.push(value),
-                    Some(CorsField::AllowedMethod) => rule.allowed_methods.push(value),
-                    Some(CorsField::AllowedHeader) => rule.allowed_headers.push(value),
-                    Some(CorsField::ExposeHeader) => rule.expose_headers.push(value),
-                    Some(CorsField::MaxAgeSeconds) => rule.max_age_seconds = Some(value),
-                    None => {}
+                let tag = event.name();
+                if !matches!(
+                    tag.as_ref(),
+                    "ID" | "AllowedOrigin"
+                        | "AllowedMethod"
+                        | "AllowedHeader"
+                        | "ExposeHeader"
+                        | "MaxAgeSeconds"
+                ) {
+                    continue;
+                }
+                let raw = reader.read_text(tag).map_err(xml_error)?;
+                let value = unescape(raw.as_ref().trim())
+                    .map_err(|error| crate::error::Error::InvalidRequest(error.to_string()))?
+                    .into_owned();
+                match tag.as_ref() {
+                    "ID" => rule.id = Some(value),
+                    "AllowedOrigin" => rule.allowed_origins.push(value),
+                    "AllowedMethod" => rule.allowed_methods.push(value),
+                    "AllowedHeader" => rule.allowed_headers.push(value),
+                    "ExposeHeader" => rule.expose_headers.push(value),
+                    "MaxAgeSeconds" => rule.max_age_seconds = value.parse().ok(),
+                    _ => {}
                 }
             }
-            Ok(Event::Eof) => break,
-            Err(err) => {
-                return Err(crate::error::Error::InvalidRequest(format!(
-                    "Invalid CORS XML: {err}"
-                )))
+            Event::End(event) if event.name().as_ref() == "CORSRule" => {
+                if let Some(rule) = current.take() {
+                    rules.push(rule);
+                }
             }
+            Event::Eof => return Ok(rules),
             _ => {}
         }
-        buf.clear();
     }
-
-    Ok(rules)
 }

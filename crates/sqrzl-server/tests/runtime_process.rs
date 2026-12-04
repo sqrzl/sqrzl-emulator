@@ -13,6 +13,10 @@ struct Process {
 }
 impl Process {
     fn start(drain_ms: u64) -> Self {
+        Self::start_with(drain_ms, &[])
+    }
+
+    fn start_with(drain_ms: u64, environment: &[(&str, &str)]) -> Self {
         let root = std::env::temp_dir().join(format!("sqrzl-runtime-{}", uuid::Uuid::new_v4()));
         // Keep diagnostics outside the storage root, which must start empty.
         let log = std::fs::File::create(root.with_extension("log")).unwrap();
@@ -27,6 +31,7 @@ impl Process {
             .env("SQRZL_MAX_MCP_SESSIONS", "1")
             .env("SQRZL_MAX_SMTP_RECIPIENTS", "4")
             .env("SQRZL_DRAIN_TIMEOUT_MS", drain_ms.to_string())
+            .envs(environment.iter().copied())
             .stdout(Stdio::from(log.try_clone().unwrap()))
             .stderr(Stdio::from(log))
             .spawn()
@@ -134,9 +139,15 @@ fn http_request(
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
-    write!(stream, "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n", body.len()).unwrap();
+    let host = headers
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("host"))
+        .map_or("localhost", |(_, value)| *value);
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nConnection: close\r\nContent-Length: {}\r\n", body.len()).unwrap();
     for (key, value) in headers {
-        write!(stream, "{key}: {value}\r\n").unwrap();
+        if !key.eq_ignore_ascii_case("host") {
+            write!(stream, "{key}: {value}\r\n").unwrap();
+        }
     }
     stream.write_all(b"\r\n").unwrap();
     stream.write_all(body).unwrap();
@@ -155,6 +166,82 @@ fn line(reader: &mut BufReader<TcpStream>) -> String {
 fn smtp(reader: &mut BufReader<TcpStream>, command: &str, status: &str) {
     reader.get_mut().write_all(command.as_bytes()).unwrap();
     assert!(line(reader).starts_with(status));
+}
+
+#[test]
+fn should_manage_shared_bucket_cors_for_a_dotted_path_style_endpoint() {
+    // Arrange
+    let process = Process::start_with(
+        1_000,
+        &[
+            ("SQRZL_S3_PATH_STYLE_ONLY", "true"),
+            ("SQRZL_BUCKET_LIST", "uploads"),
+            ("SQRZL_BUCKET_CORS_ORIGINS", "http://localhost:5173"),
+        ],
+    );
+    let headers = [
+        ("Host", "s3.localhost:19090"),
+        ("Origin", "http://localhost:5173"),
+        ("Access-Control-Request-Method", "PUT"),
+        ("Access-Control-Request-Headers", "x-amz-test"),
+    ];
+    let api = process.ports[0];
+    let admin = process.ports[1];
+    let cors_path = "/admin/v1/buckets/uploads/cors";
+    // Act
+    let startup = http_request(api, "OPTIONS", "/uploads/object", b"", &headers);
+    let saved = http_request(admin, "PUT", cors_path, br#"{"rules":[{"id":"A&B","allowed_origins":["http://localhost:5173"],"allowed_methods":["PUT"],"allowed_headers":["x-amz-*"],"expose_headers":["ETag"],"max_age_seconds":300}]}"#, &[]);
+    let native = http_request(api, "GET", "/uploads?cors", b"", &headers[..1]);
+    let read = http_request(admin, "GET", cors_path, b"", &[]);
+    let preflight = http_request(api, "OPTIONS", "/uploads/object", b"", &headers);
+    let wrote = http_request(api, "PUT", "/uploads/object", b"payload", &headers[..1]);
+    let deleted = http_request(admin, "DELETE", cors_path, b"", &[]);
+    let blocked = http_request(api, "OPTIONS", "/uploads/object", b"", &headers);
+    // Assert
+    assert!(startup.starts_with("HTTP/1.1 200"), "{startup}");
+    assert!(saved.starts_with("HTTP/1.1 200"), "{saved}");
+    assert!(native.contains("<ID>A&amp;B</ID>"), "{native}");
+    assert_eq!(json_body(&read)["rules"][0]["id"], "A&B");
+    assert!(preflight.starts_with("HTTP/1.1 200"), "{preflight}");
+    assert!(
+        preflight.contains("access-control-max-age: 300"),
+        "{preflight}"
+    );
+    assert!(wrote.starts_with("HTTP/1.1 200"), "{wrote}");
+    assert!(deleted.starts_with("HTTP/1.1 204"), "{deleted}");
+    assert!(blocked.starts_with("HTTP/1.1 403"), "{blocked}");
+}
+
+#[test]
+fn should_commit_s3_put_when_an_admin_failpoint_drops_its_response() {
+    // Arrange
+    let process = Process::start_with(1_000, &[("SQRZL_BUCKET_LIST", "uploads")]);
+    let rule = http_request(
+        process.ports[1], "POST", "/admin/v1/failpoints",
+        br#"{"provider":"s3","operation":"PutObject","match":{"bucket":"uploads","key_prefix":"lost/"},"failure":"response-loss-after-commit","times":1}"#,
+        &[],
+    );
+    let control = process.request("PUT", "/uploads/control", b"unrelated");
+    // Act
+    let lost = process.request("PUT", "/uploads/lost/object", b"committed");
+    let recovered = process.request("GET", "/uploads/lost/object", b"");
+    let retry = process.request("PUT", "/uploads/lost/retry", b"normal");
+    let history = http_request(
+        process.ports[1],
+        "GET",
+        "/admin/v1/failpoints/history",
+        b"",
+        &[],
+    );
+    // Assert
+    assert!(rule.starts_with("HTTP/1.1 201"), "{rule}");
+    assert!(control.starts_with("HTTP/1.1 200"), "{control}");
+    assert!(lost.is_empty(), "{lost}");
+    assert!(recovered.ends_with("committed"), "{recovered}");
+    assert!(retry.starts_with("HTTP/1.1 200"), "{retry}");
+    let hits = json_body(&history);
+    assert_eq!(hits["items"][0]["key"], "lost/object");
+    assert_eq!(hits["items"].as_array().unwrap().len(), 1);
 }
 
 #[test]

@@ -3,6 +3,7 @@ pub mod aws_xml;
 pub mod body;
 pub mod config;
 pub mod error;
+pub mod failpoints;
 pub mod hyper_compat;
 pub mod runtime;
 pub mod server;

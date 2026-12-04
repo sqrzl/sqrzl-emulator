@@ -18,7 +18,7 @@
 //! [`crate::storage::MultipartStore::upload_part_streamed`] then move that
 //! file into its final location.
 
-use super::{RouteMatch, Router};
+use super::RouteMatch;
 use crate::providers::AdapterRegistry;
 use bytes::Bytes;
 use http::request::Parts;
@@ -97,7 +97,7 @@ pub fn is_streamable_object_put(parts: &Parts, adapters: &AdapterRegistry) -> bo
             }
             let host = parts.headers.get("host").and_then(|v| v.to_str().ok());
             matches!(
-                Router::route_from_parts(&parts.method, parts.uri.path(), host),
+                adapters.s3_route(&parts.method, parts.uri.path(), host),
                 RouteMatch::ObjectPut(_, _)
             )
         }

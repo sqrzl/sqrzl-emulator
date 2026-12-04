@@ -74,6 +74,7 @@ where
                 Method::DELETE => delete_bucket_lifecycle(&storage, &bucket),
                 _ => Err(Error::MethodNotAllowed(format!("{method} {path}"))),
             },
+            BucketResource::Cors => bucket_cors(storage.as_ref(), &bucket, req).await,
             BucketResource::MultipartUploads => match method {
                 Method::GET => list_multipart_uploads(&storage, &bucket, &query),
                 _ => Err(Error::MethodNotAllowed(format!("{method} {path}"))),
@@ -139,7 +140,7 @@ pub fn error_response(err: &Error) -> Response<Body> {
     json_response(err.status_code(), &body)
 }
 
-async fn read_json<T: DeserializeOwned, B>(req: Request<B>) -> Result<T>
+pub(super) async fn read_json<T: DeserializeOwned, B>(req: Request<B>) -> Result<T>
 where
     B: hyper::body::Body<Data = bytes::Bytes> + Send + 'static,
     B::Error: std::fmt::Display,
@@ -158,6 +159,47 @@ fn empty_response(status: StatusCode) -> Response<Body> {
         .status(status)
         .body(Body::default())
         .unwrap_or_else(|_| Response::new(Body::default()))
+}
+
+async fn bucket_cors<B>(
+    storage: &dyn Storage,
+    bucket: &str,
+    req: Request<B>,
+) -> Result<Response<Body>>
+where
+    B: hyper::body::Body<Data = bytes::Bytes> + Send + 'static,
+    B::Error: std::fmt::Display,
+{
+    use sqrzl_object::server::{delete_bucket_cors, get_bucket_cors, put_bucket_cors, CorsRule};
+
+    let rules = match *req.method() {
+        Method::GET => tokio::task::block_in_place(|| get_bucket_cors(storage, bucket))?,
+        Method::PUT => {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct CorsDocument {
+                rules: Vec<CorsRule>,
+            }
+            let CorsDocument { rules } = read_json(req).await?;
+            tokio::task::block_in_place(|| put_bucket_cors(storage, bucket, &rules))?;
+            rules
+        }
+        Method::DELETE => {
+            tokio::task::block_in_place(|| delete_bucket_cors(storage, bucket))?;
+            return Ok(empty_response(StatusCode::NO_CONTENT));
+        }
+        _ => {
+            return Err(Error::MethodNotAllowed(format!(
+                "{} {}",
+                req.method(),
+                req.uri().path()
+            )))
+        }
+    };
+    Ok(json_response(
+        StatusCode::OK,
+        &serde_json::json!({ "rules": rules }),
+    ))
 }
 
 fn list_buckets(storage: &Arc<dyn Storage>, query: &str) -> Result<Response<Body>> {

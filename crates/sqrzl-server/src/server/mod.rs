@@ -1,3 +1,5 @@
+mod sqs;
+
 use crate::auth::AuthConfig;
 use crate::body::Body;
 use crate::mail::providers::MailAdapterRegistry;
@@ -115,6 +117,13 @@ impl Server {
         }
     }
 
+    /// Uses path-style addressing for every S3 host.
+    #[must_use]
+    pub fn with_s3_path_style_only(mut self, enabled: bool) -> Self {
+        self.adapters = Arc::new(AdapterRegistry::with_s3_path_style_only(enabled));
+        self
+    }
+
     /// Attaches vault adapters to the API listener.
     #[must_use]
     pub fn with_vault(mut self, vault: Arc<Vault>) -> Self {
@@ -219,19 +228,33 @@ async fn serve_api_connection(
                 .as_ref()
                 .filter(|_| req.uri().path() != "/healthz")
                 .and_then(|_| VaultProvider::resolve(req.uri(), req.headers()));
+            let is_sqs = sqs::matches_head(req.headers());
             let reservation = if vault_provider.is_some() {
                 reservation.min(sqrzl_vault::MAX_REQUEST_BYTES)
+            } else if is_sqs {
+                reservation.min(sqs::MAX_REQUEST_BYTES)
             } else {
                 reservation
             };
             let work = if req.method() == Method::GET && req.uri().path() == "/healthz" {
                 admission.try_probe()
+            } else if vault_provider.is_none()
+                && req.method() == Method::POST
+                && req
+                    .headers()
+                    .get("x-amz-target")
+                    .is_some_and(|target| target == "AmazonSQS.ReceiveMessage")
+            {
+                admission.try_queue_poll(reservation)
             } else {
                 admission.try_request(reservation)
             };
             let Some(work) = work else {
                 if let Some(provider) = vault_provider {
                     return Ok::<_, std::io::Error>(provider.overloaded());
+                }
+                if is_sqs {
+                    return Ok(sqs::overloaded());
                 }
                 return Ok::<_, std::io::Error>(crate::runtime::overloaded(
                     state
@@ -279,11 +302,17 @@ where
     B: hyper::body::Body<Data = bytes::Bytes> + Send + Unpin + 'static,
     B::Error: std::fmt::Display,
 {
+    let is_sqs = sqs::matches_head(req.headers());
     let max_request_bytes = if vault_provider.is_some() {
         state
             .auth_config
             .max_request_bytes
             .min(sqrzl_vault::MAX_REQUEST_BYTES)
+    } else if is_sqs {
+        state
+            .auth_config
+            .max_request_bytes
+            .min(sqs::MAX_REQUEST_BYTES)
     } else {
         state.auth_config.max_request_bytes
     };
@@ -292,6 +321,7 @@ where
     let headers = req.headers().clone();
     let provider_hint = vault_provider
         .map(VaultProvider::name)
+        .or_else(|| is_sqs.then_some("sqs"))
         .or_else(|| state.sms_adapters.resolve_by_head(&method, &uri, &headers))
         .or_else(|| state.mail_adapters.resolve_by_head(&method, &uri, &headers))
         .or_else(|| state.adapters.resolve_by_head(&method, &uri, &headers));
@@ -327,6 +357,8 @@ where
                 })
                 .await
                 .unwrap_or_else(|_| provider.internal_error())
+            } else if is_sqs {
+                sqs::handle(state.mail, state.auth_config, &parsed_req).await
             } else {
                 route_parsed_request(state, parsed_req).await
             }
@@ -334,6 +366,8 @@ where
         Err(error) => {
             if let Some(provider) = vault_provider {
                 provider.body_error(matches!(error, RequestParseError::BodyTooLarge { .. }))
+            } else if is_sqs {
+                sqs::body_error(matches!(error, RequestParseError::BodyTooLarge { .. }))
             } else {
                 request_parse_error_response(&state, error)
             }
