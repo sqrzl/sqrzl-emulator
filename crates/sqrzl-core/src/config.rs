@@ -254,7 +254,7 @@ impl Config {
     /// - `SQRZL_BUCKET_LIST`: Comma-delimited list of buckets to create on startup
     /// - `SQRZL_LOG_FORMAT`: Logging format (`text` by default, `json` for structured logs)
     /// - `SQRZL_SMTP_PORT`: Port for the SMTP mail-capture server (default: 2525)
-    /// - `SQRZL_MCP_AUTH_ENABLED`: Require OAuth bearer tokens for MCP even when provider auth is off
+    /// - `SQRZL_MCP_AUTH_ENABLED`: Require OAuth bearer tokens for MCP independently of provider authentication
     /// - `SQRZL_MCP_RESOURCE_URL`, `SQRZL_MCP_AUTHORIZATION_SERVER`,
     ///   `SQRZL_MCP_ISSUER`, `SQRZL_MCP_AUDIENCE`, `SQRZL_MCP_JWKS_URL`: External OAuth resource-server settings
     /// - `SQRZL_MCP_ALLOWED_HOSTS` / `SQRZL_MCP_ALLOWED_ORIGINS`: Comma-delimited MCP HTTP allowlists
@@ -398,7 +398,7 @@ impl Config {
     /// Whether MCP must use OAuth bearer authentication.
     #[must_use]
     pub fn mcp_auth_enforced(&self) -> bool {
-        self.enforce_auth || self.mcp.auth_enabled
+        self.mcp.auth_enabled || self.mcp_oauth_settings_present()
     }
 
     /// Validate the protected MCP resource-server configuration.
@@ -408,10 +408,8 @@ impl Config {
     /// Returns an error when authentication is enabled without complete OAuth settings
     /// or when a configured URL is invalid.
     pub fn validate_mcp_config(&self) -> std::result::Result<(), String> {
-        // Legacy provider access keys also protect MCP, but OAuth is configured
-        // independently. Keep old deployments available without OAuth settings;
-        // validate them as soon as any OAuth configuration is supplied.
-        if !self.mcp.auth_enabled && !self.mcp_oauth_settings_present() {
+        // Complete OAuth settings also keep previously configured MCP deployments protected.
+        if !self.mcp_auth_enforced() {
             return Ok(());
         }
         let required = [
@@ -991,7 +989,7 @@ mod tests {
     }
 
     #[test]
-    fn should_keep_legacy_access_key_startup_valid_without_mcp_oauth_settings() {
+    fn should_keep_provider_auth_independent_of_mcp_oauth() {
         // Arrange
         let mut config = Config::from_env_with(|_| None);
         config.enforce_auth = true;
@@ -1003,8 +1001,8 @@ mod tests {
 
         // Assert
         assert!(validation.is_ok());
-        assert!(config.mcp_auth_enforced());
-        assert!(!config.mcp_oauth_settings_present());
+        assert!(config.admin_auth_enforced());
+        assert!(!config.mcp_auth_enforced());
     }
     #[test]
     fn should_reject_incomplete_generic_credentials() {
