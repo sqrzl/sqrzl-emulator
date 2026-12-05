@@ -18,7 +18,7 @@
   "dependencies": {
     "@askrjs/askr": "0.5.1",
     "@askrjs/auth": "0.5.1",
-    "@askrjs/charts": "0.5.0",
+    "@askrjs/charts": "0.5.1",
     "@askrjs/lucide": "0.5.1",
     "@askrjs/themes": "0.5.1",
     "@askrjs/ui": "0.5.0",
