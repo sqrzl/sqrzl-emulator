@@ -11,7 +11,7 @@ COPY ui/ ./
 
 RUN npm run build
 
-FROM rust:1.100.0-slim-trixie AS backend
+FROM rust:1.100.1-slim-trixie AS backend
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends build-essential ca-certificates pkg-config \
