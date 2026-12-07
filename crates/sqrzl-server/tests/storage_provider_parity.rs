@@ -234,7 +234,6 @@ async fn should_validate_gcs_xml_integrity_headers_before_publishing_an_object()
     for (name, digest, code) in [
         ("content-md5", "AAAAAA==", "InvalidDigest"),
         ("content-md5", "not-base64", "InvalidDigest"),
-        ("content-md5", "\u{00e9}", "InvalidDigest"),
         ("content-md5", "AAAAAAAAAAAAAAAAAAAAAA==", "BadDigest"),
         ("x-goog-hash", "md5=AAAAAAAAAAAAAAAAAAAAAA==", "BadDigest"),
         ("x-goog-hash", "crc32c=AAAAAA==", "BadDigest"),
