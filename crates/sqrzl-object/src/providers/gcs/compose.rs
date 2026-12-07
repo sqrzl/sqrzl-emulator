@@ -71,6 +71,7 @@ struct DestinationFields {
 }
 
 impl GcsAdapter {
+    #[allow(clippy::unnecessary_box_returns)]
     fn invalid_argument(message: &str) -> Rejection {
         Box::new(Self::json_error(
             StatusCode::BAD_REQUEST,

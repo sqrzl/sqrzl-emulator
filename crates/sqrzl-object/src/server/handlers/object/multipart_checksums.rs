@@ -147,6 +147,7 @@ fn decode(value: &str) -> Option<u32> {
     Some(u32::from_be_bytes(bytes))
 }
 
+#[allow(clippy::unnecessary_box_returns)]
 fn error(code: &str, message: &str, req_id: &str) -> Box<Response<Body>> {
     Box::new(xml_error_response(
         StatusCode::BAD_REQUEST,
