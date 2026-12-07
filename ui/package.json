@@ -17,10 +17,10 @@
   },
   "dependencies": {
     "@askrjs/askr": "0.5.1",
-    "@askrjs/auth": "0.5.2",
-    "@askrjs/charts": "0.5.0",
-    "@askrjs/lucide": "0.5.2",
-    "@askrjs/themes": "0.5.2",
+    "@askrjs/auth": "0.5.1",
+    "@askrjs/charts": "0.5.1",
+    "@askrjs/lucide": "0.5.1",
+    "@askrjs/themes": "0.5.1",
     "@askrjs/ui": "0.5.0",
     "@fgrzl/fetch": "^2.0.0"
   },
@@ -28,7 +28,7 @@
     "@askrjs/vite": "0.5.0",
     "@fgrzl/fetch-gen": "2.0.0",
     "@playwright/test": "1.65.1",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.10",
     "jiti": "^2.7.0",
     "jsdom": "^31.0.1",
     "typescript": "^7.0.2",
