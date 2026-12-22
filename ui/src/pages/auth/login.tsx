@@ -38,7 +38,7 @@ export default function LoginPage() {
           grow
           data-sqrzl-slot="auth-centered"
         >
-          <Block width="full" maxWidth="sm">
+          <Block direction="column" width="full" maxWidth="sm">
             <Card variant="raised">
               <CardHeader>
                 <CardTitle>Local development mode</CardTitle>
@@ -101,7 +101,7 @@ export default function LoginPage() {
         grow
         data-sqrzl-slot="auth-centered"
       >
-        <Block width="full" maxWidth="sm">
+        <Block direction="column" width="full" maxWidth="sm">
           <Card variant="raised">
             <CardHeader>
               <CardTitle>Sign in</CardTitle>

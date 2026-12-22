@@ -52,7 +52,7 @@ test('open-mode storage journey survives dotted folder reloads', async ({
     .click();
   await expect(page.getByRole('alertdialog')).toBeVisible();
   await page
-    .getByRole('button', { name: /^Delete bucket and 1 blobs$/ })
+    .getByRole('button', { name: /^Delete bucket and 1 blob$/ })
     .click();
   await expect(
     page.getByRole('link', { name: bucket, exact: true })

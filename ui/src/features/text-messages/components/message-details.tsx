@@ -32,6 +32,8 @@ import {
   formatRelativeTime,
   formatTextProvider,
 } from '@/shared/format';
+import { statusTone } from '@/shared/status';
+import Timestamp from '@/components/data-display/timestamp';
 
 export default function MessageDetails({
   peer,
@@ -162,7 +164,7 @@ export default function MessageDetails({
                 <Toolbar title={<span id="text-summary-title">Summary</span>} />
                 <DataTable
                   data-sqrzl-slot="storage-table-scroll"
-                  data-sqrzl-table-width="detail"
+                  data-sqrzl-table-width="summary"
                 >
                   <Table>
                     <TableBody>
@@ -205,19 +207,17 @@ export default function MessageDetails({
                       <TableRow>
                         <TableHeaderCell>Created</TableHeaderCell>
                         <TableCell>
-                          {formatRelativeTime(message.created_at)}
+                          <Timestamp
+                            value={message.created_at}
+                            relative={formatRelativeTime(message.created_at)}
+                            detailed
+                          />
                         </TableCell>
                       </TableRow>
                       <TableRow>
                         <TableHeaderCell>Delivery state</TableHeaderCell>
                         <TableCell>
-                          <Badge
-                            variant={
-                              message.delivery_state === 'failed'
-                                ? 'outline'
-                                : 'secondary'
-                            }
-                          >
+                          <Badge variant={statusTone(message.delivery_state)}>
                             {message.delivery_state}
                           </Badge>
                         </TableCell>
@@ -251,7 +251,11 @@ export default function MessageDetails({
                           <TableHeaderCell>Filename</TableHeaderCell>
                           <TableHeaderCell>Content type</TableHeaderCell>
                           <TableHeaderCell>Size</TableHeaderCell>
-                          <TableHeaderCell>Actions</TableHeaderCell>
+                          <TableHeaderCell>
+                            <Block direction="row" justify="end">
+                              Actions
+                            </Block>
+                          </TableHeaderCell>
                         </TableRow>
                       </TableHead>
                       <TableBody>
@@ -269,29 +273,31 @@ export default function MessageDetails({
                                   : formatByteCount(media.size)}
                               </TableCell>
                               <TableCell>
-                                {media.external_url ? (
-                                  <Button variant="secondary" asChild>
-                                    <a
-                                      href={media.external_url}
-                                      target="_blank"
-                                      rel="noreferrer"
+                                <Block direction="row" justify="end">
+                                  {media.external_url ? (
+                                    <Button variant="secondary" asChild>
+                                      <a
+                                        href={media.external_url}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        <ExternalLinkIcon aria-hidden="true" />{' '}
+                                        Open external media
+                                      </a>
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      variant="secondary"
+                                      disabled={Boolean(action())}
+                                      onPress={() => void download(media)}
                                     >
-                                      <ExternalLinkIcon aria-hidden="true" />{' '}
-                                      Open external media
-                                    </a>
-                                  </Button>
-                                ) : (
-                                  <Button
-                                    variant="secondary"
-                                    disabled={Boolean(action())}
-                                    onPress={() => void download(media)}
-                                  >
-                                    <DownloadIcon aria-hidden="true" />{' '}
-                                    {action() === media.media_id
-                                      ? 'Downloading...'
-                                      : 'Download'}
-                                  </Button>
-                                )}
+                                      <DownloadIcon aria-hidden="true" />{' '}
+                                      {action() === media.media_id
+                                        ? 'Downloading...'
+                                        : 'Download'}
+                                    </Button>
+                                  )}
+                                </Block>
                               </TableCell>
                             </TableRow>
                           )}
@@ -331,7 +337,11 @@ export default function MessageDetails({
                           <TableHeaderCell>State</TableHeaderCell>
                           <TableHeaderCell>HTTP</TableHeaderCell>
                           <TableHeaderCell>Request / response</TableHeaderCell>
-                          <TableHeaderCell>Actions</TableHeaderCell>
+                          <TableHeaderCell>
+                            <Block direction="row" justify="end">
+                              Actions
+                            </Block>
+                          </TableHeaderCell>
                         </TableRow>
                       </TableHead>
                       <TableBody>
@@ -344,7 +354,12 @@ export default function MessageDetails({
                               <TableCell>
                                 {attempt.attempt_id}
                                 <br />
-                                {formatRelativeTime(attempt.attempted_at)}
+                                <Timestamp
+                                  value={attempt.attempted_at}
+                                  relative={formatRelativeTime(
+                                    attempt.attempted_at
+                                  )}
+                                />
                                 {attempt.retry_of ? (
                                   <>
                                     <br />
@@ -354,13 +369,7 @@ export default function MessageDetails({
                               </TableCell>
                               <TableCell>{attempt.kind}</TableCell>
                               <TableCell>
-                                <Badge
-                                  variant={
-                                    attempt.state === 'failed'
-                                      ? 'outline'
-                                      : 'secondary'
-                                  }
-                                >
+                                <Badge variant={statusTone(attempt.state)}>
                                   {attempt.state}
                                 </Badge>
                               </TableCell>
@@ -387,16 +396,20 @@ export default function MessageDetails({
                                 </details>
                               </TableCell>
                               <TableCell>
-                                <Button
-                                  variant="secondary"
-                                  disabled={Boolean(action())}
-                                  onPress={() => void retry(attempt.attempt_id)}
-                                >
-                                  <RefreshCwIcon aria-hidden="true" />{' '}
-                                  {action() === attempt.attempt_id
-                                    ? 'Retrying...'
-                                    : 'Retry'}
-                                </Button>
+                                <Block direction="row" justify="end">
+                                  <Button
+                                    variant="secondary"
+                                    disabled={Boolean(action())}
+                                    onPress={() =>
+                                      void retry(attempt.attempt_id)
+                                    }
+                                  >
+                                    <RefreshCwIcon aria-hidden="true" />{' '}
+                                    {action() === attempt.attempt_id
+                                      ? 'Retrying...'
+                                      : 'Retry'}
+                                  </Button>
+                                </Block>
                               </TableCell>
                             </TableRow>
                           )}

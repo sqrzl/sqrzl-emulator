@@ -60,7 +60,7 @@ export default function DataTableSection({
       aria-label={title ?? searchLabel}
     >
       <Block direction="column" gap="md">
-        <Block direction="column" gap="sm">
+        <Block direction="column" gap="md">
           <Show when={title}>
             <Toolbar title={<span id={titleId}>{title}</span>} />
           </Show>
@@ -91,20 +91,22 @@ export default function DataTableSection({
         </Show>
 
         <Show when={!errored && !loading && !empty}>
-          <Block direction="column" gap="sm">
-            <DataTable
-              data-sqrzl-slot="storage-table-scroll"
-              data-sqrzl-table-width={tableWidth}
-            >
-              {children}
-            </DataTable>
-            <CursorPagination
-              hasNext={hasNext}
-              hasPrevious={hasPrevious}
-              onNext={onNext}
-              onPrevious={onPrevious}
-            />
-          </Block>
+          <DataTable
+            data-sqrzl-slot="storage-table-scroll"
+            data-sqrzl-table-width={tableWidth}
+          >
+            {children}
+          </DataTable>
+        </Show>
+
+        {/* Kept outside the table so an emptied last page can still go back. */}
+        <Show when={!errored && !loading && (hasNext || hasPrevious)}>
+          <CursorPagination
+            hasNext={hasNext}
+            hasPrevious={hasPrevious}
+            onNext={onNext}
+            onPrevious={onPrevious}
+          />
         </Show>
       </Block>
     </section>

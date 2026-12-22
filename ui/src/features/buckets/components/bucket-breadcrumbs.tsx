@@ -21,7 +21,7 @@ export default function BucketBreadcrumbs({
   const crumbs = storagePathCrumbs(pathPrefix);
 
   return (
-    <Breadcrumb aria-label="Bucket path">
+    <Breadcrumb aria-label="Bucket path" data-sqrzl-slot="storage-breadcrumbs">
       <BreadcrumbList>
         <BreadcrumbItem>
           <BreadcrumbLink asChild>
@@ -40,18 +40,20 @@ export default function BucketBreadcrumbs({
         </BreadcrumbItem>
         <For each={crumbs} by={(crumb) => crumb.prefix}>
           {(crumb) => (
-            <BreadcrumbItem>
+            <>
               <BreadcrumbSeparator />
-              {crumb.current ? (
-                <BreadcrumbPage>{crumb.label}</BreadcrumbPage>
-              ) : (
-                <BreadcrumbLink asChild>
-                  <Link href={bucketFolderPath(bucketName, crumb.prefix)}>
-                    {crumb.label}
-                  </Link>
-                </BreadcrumbLink>
-              )}
-            </BreadcrumbItem>
+              <BreadcrumbItem>
+                {crumb.current ? (
+                  <BreadcrumbPage>{crumb.label}</BreadcrumbPage>
+                ) : (
+                  <BreadcrumbLink asChild>
+                    <Link href={bucketFolderPath(bucketName, crumb.prefix)}>
+                      {crumb.label}
+                    </Link>
+                  </BreadcrumbLink>
+                )}
+              </BreadcrumbItem>
+            </>
           )}
         </For>
       </BreadcrumbList>

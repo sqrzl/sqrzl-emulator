@@ -22,6 +22,7 @@ import {
 import { formatRelativeTime, formatTextProvider } from '@/shared/format';
 import { textConversationPath } from '@/shared/routes';
 import DataTableSection from '@/components/collections/data-table-section';
+import Timestamp from '@/components/data-display/timestamp';
 import ConversationDeleteDialog from './conversation-delete-dialog';
 
 export default function ConversationTable() {
@@ -111,7 +112,10 @@ export default function ConversationTable() {
                     {item.last_message_body || 'No body'}
                   </TableCell>
                   <TableCell>
-                    {formatRelativeTime(item.last_message_at)}
+                    <Timestamp
+                      value={item.last_message_at}
+                      relative={formatRelativeTime(item.last_message_at)}
+                    />
                   </TableCell>
                   <TableCell>{item.message_count}</TableCell>
                   <TableCell>
