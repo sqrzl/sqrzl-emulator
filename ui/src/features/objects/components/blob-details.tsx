@@ -1,13 +1,13 @@
 import { state } from '@askrjs/askr';
 import { For, Show } from '@askrjs/askr/control';
 import { resource } from '@askrjs/askr/resources';
-import { Link } from '@askrjs/askr/router';
-import { ArrowLeftIcon, DownloadIcon } from '@askrjs/lucide';
+import { DownloadIcon } from '@askrjs/lucide';
 import {
   Button,
   DataTable,
   EmptyState,
   FieldError,
+  Spinner,
   Block,
   Toolbar,
 } from '@askrjs/themes/components';
@@ -24,8 +24,8 @@ import {
   loadObjectMetadata as loadBlobMetadata,
 } from '../objects.query';
 import type { ObjectMetadata as BlobMetadata } from '@/adapters/api.g';
-import { blobParentPath } from '@/features/storage';
 import { formatByteCount, formatRelativeTime } from '@/shared/format';
+import Timestamp from '@/components/data-display/timestamp';
 
 export default function BlobDetails({
   bucketName,
@@ -78,27 +78,6 @@ export default function BlobDetails({
 
   return (
     <Block direction="column" gap="md">
-      <Block
-        direction="row"
-        data-sqrzl-slot="storage-detail-actions"
-        align="center"
-        gap="xs"
-        style={{ flexWrap: 'wrap' }}
-      >
-        <Button variant="secondary" asChild>
-          <Link href={blobParentPath(bucketName, blobKey)}>
-            <ArrowLeftIcon aria-hidden="true" /> Back
-          </Link>
-        </Button>
-        <Button
-          onPress={() => void handleDownload()}
-          disabled={downloadPending()}
-        >
-          <DownloadIcon aria-hidden="true" />
-          {downloadPending() ? 'Downloading...' : 'Download blob'}
-        </Button>
-      </Block>
-
       <Show when={downloadError()}>
         <FieldError role="alert">{downloadError()}</FieldError>
       </Show>
@@ -112,7 +91,9 @@ export default function BlobDetails({
       </Show>
 
       <Show when={metadata.pending && !metadata.value}>
-        <p>Loading blob details...</p>
+        <Block direction="row" justify="center" align="center">
+          <Spinner />
+        </Block>
       </Show>
 
       <Show when={metadata.value}>
@@ -127,10 +108,19 @@ export default function BlobDetails({
                 <Block direction="column" gap="sm">
                   <Toolbar
                     title={<span id="blob-details-title">Details</span>}
+                    actions={
+                      <Button
+                        onPress={() => void handleDownload()}
+                        disabled={downloadPending()}
+                      >
+                        <DownloadIcon aria-hidden="true" />
+                        {downloadPending() ? 'Downloading...' : 'Download blob'}
+                      </Button>
+                    }
                   />
                   <DataTable
                     data-sqrzl-slot="storage-table-scroll"
-                    data-sqrzl-table-width="detail"
+                    data-sqrzl-table-width="summary"
                   >
                     <Table>
                       <TableBody>
@@ -169,7 +159,11 @@ export default function BlobDetails({
                         <TableRow>
                           <TableHeaderCell>Last modified</TableHeaderCell>
                           <TableCell>
-                            {formatRelativeTime(blob.last_modified)}
+                            <Timestamp
+                              value={blob.last_modified}
+                              relative={formatRelativeTime(blob.last_modified)}
+                              detailed
+                            />
                           </TableCell>
                         </TableRow>
                       </TableBody>
@@ -191,7 +185,7 @@ export default function BlobDetails({
                   >
                     <DataTable
                       data-sqrzl-slot="storage-table-scroll"
-                      data-sqrzl-table-width="detail"
+                      data-sqrzl-table-width="summary"
                     >
                       <Table>
                         <TableHead>

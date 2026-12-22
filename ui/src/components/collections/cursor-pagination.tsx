@@ -20,7 +20,7 @@ export default function CursorPagination({
       gap="xs"
       style={{ flexWrap: 'wrap' }}
     >
-      <ButtonGroup>
+      <ButtonGroup orientation="horizontal">
         <Button
           variant="secondary"
           disabled={!hasPrevious}

@@ -132,6 +132,35 @@ export function adminTextsPath(): string {
   return '/admin/texts';
 }
 
+export type AdminSection = 'buckets' | 'mailboxes' | 'texts';
+
+/** Detail routes live outside their list prefix, so map both to one section. */
+export function adminSectionOf(path: string): AdminSection | null {
+  const [, root, segment] = path.split('/');
+  if (root !== 'admin') {
+    return null;
+  }
+
+  switch (segment) {
+    case 'buckets':
+    case 'blobs':
+      return 'buckets';
+    case 'mailboxes':
+    case 'mail':
+      return 'mailboxes';
+    case 'texts':
+    case 'text':
+      return 'texts';
+    default:
+      return null;
+  }
+}
+
+/** Browser tab title, most specific part first. */
+export function pageTitle(...parts: string[]): string {
+  return [...parts.filter(Boolean), 'Sqrzl'].join(' · ');
+}
+
 export function textConversationPath(peer: string): string {
   return `${adminTextsPath()}/${encodeURIComponent(peer)}`;
 }

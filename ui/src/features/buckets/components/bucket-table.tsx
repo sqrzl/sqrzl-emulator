@@ -13,6 +13,7 @@ import {
 import { createMutation } from '@askrjs/askr/data';
 import BucketDeleteDialog from './bucket-delete-dialog';
 import DataTableSection from '@/components/collections/data-table-section';
+import Timestamp from '@/components/data-display/timestamp';
 import { createCursorList } from '@/shared/cursor-list';
 import { createDeleteTarget } from '@/shared/delete-target';
 import { bucketListKey } from '../keys';
@@ -112,14 +113,17 @@ export default function BucketTable() {
                   </TableCell>
                   <TableCell>
                     <Badge
-                      variant={
-                        bucket.versioningEnabled ? 'secondary' : 'outline'
-                      }
+                      variant={bucket.versioningEnabled ? 'success' : 'outline'}
                     >
                       {bucket.versioningEnabled ? 'Enabled' : 'Disabled'}
                     </Badge>
                   </TableCell>
-                  <TableCell>{formatRelativeTime(bucket.createdAt)}</TableCell>
+                  <TableCell>
+                    <Timestamp
+                      value={bucket.createdAt}
+                      relative={formatRelativeTime(bucket.createdAt)}
+                    />
+                  </TableCell>
                   <TableCell>
                     <Block direction="row" justify="end" align="center">
                       <Button

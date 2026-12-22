@@ -28,6 +28,8 @@ import type {
 } from '@/adapters/api.g';
 import DialogHeader from '@/components/dialog/dialog-header';
 import DialogFooter from '@/components/dialog/dialog-footer';
+import Timestamp from '@/components/data-display/timestamp';
+import { formatRelativeTime } from '@/shared/format';
 import {
   getSesDestination,
   saveSesDestination,
@@ -240,13 +242,15 @@ export default function SesEventsPanel({
             </SelectPortal>
           </Select>
         </Field>
-        <Button disabled={pending()} onPress={() => void simulate()}>
-          {pending()
-            ? 'Working…'
-            : retryRequest()
-              ? 'Retry same event'
-              : 'Simulate event'}
-        </Button>
+        <Block direction="row">
+          <Button disabled={pending()} onPress={() => void simulate()}>
+            {pending()
+              ? 'Working…'
+              : retryRequest()
+                ? 'Retry same event'
+                : 'Simulate event'}
+          </Button>
+        </Block>
         <Show when={retryRequest() && !pending()}>
           <p>
             The previous response was not confirmed. Retry uses the same event
@@ -259,16 +263,18 @@ export default function SesEventsPanel({
         <Show when={notice()}>
           <p role="status">{notice()}</p>
         </Show>
-        <Block direction="row" gap="sm">
-          <Toolbar title="Event history" />
-          <Button
-            variant="secondary"
-            disabled={events.pending}
-            onPress={refreshEvents}
-          >
-            Refresh events
-          </Button>
-        </Block>
+        <Toolbar
+          title="Event history"
+          actions={
+            <Button
+              variant="secondary"
+              disabled={events.pending}
+              onPress={refreshEvents}
+            >
+              Refresh events
+            </Button>
+          }
+        />
         <Show when={events.error}>
           <FieldError role="alert">
             Event history could not load. Use Refresh events to retry.
@@ -286,7 +292,11 @@ export default function SesEventsPanel({
               <Block direction="column" gap="xs">
                 <p>
                   {item.event_type} · {item.state ?? 'completed'} ·{' '}
-                  {item.created_at}
+                  <Timestamp
+                    value={item.created_at}
+                    relative={formatRelativeTime(item.created_at)}
+                    detailed
+                  />
                 </p>
                 <p>Event ID: {item.event_id}</p>
                 <Show
@@ -313,7 +323,7 @@ export default function SesEventsPanel({
                       </Show>
                       <details>
                         <summary>Callback request and response</summary>
-                        <pre>
+                        <pre data-sqrzl-slot="text-payload">
                           {JSON.stringify(
                             {
                               headers: callback.request_headers,
@@ -330,73 +340,79 @@ export default function SesEventsPanel({
                 </Show>
                 <details>
                   <summary>Event payload</summary>
-                  <pre>{JSON.stringify(item.record, null, 2)}</pre>
+                  <pre data-sqrzl-slot="text-payload">
+                    {JSON.stringify(item.record, null, 2)}
+                  </pre>
                 </details>
               </Block>
             </article>
           )}
         </For>
-        <Block direction="row" gap="sm">
-          <Button
-            variant="secondary"
-            disabled={events.pending || previous().length === 0}
-            onPress={() => {
-              const stack = [...previous()];
-              const marker = stack.pop();
-              setPrevious(stack);
-              setCursor(marker);
-            }}
-          >
-            Previous events
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={events.pending || !events.value?.next}
-            onPress={() => {
-              if (!events.value?.next) return;
-              setPrevious([...previous(), cursor()]);
-              setCursor(events.value.next);
-            }}
-          >
-            Next events
-          </Button>
-        </Block>
+        <Show when={previous().length > 0 || Boolean(events.value?.next)}>
+          <Block direction="row" gap="sm">
+            <Button
+              variant="secondary"
+              disabled={events.pending || previous().length === 0}
+              onPress={() => {
+                const stack = [...previous()];
+                const marker = stack.pop();
+                setPrevious(stack);
+                setCursor(marker);
+              }}
+            >
+              Previous events
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={events.pending || !events.value?.next}
+              onPress={() => {
+                if (!events.value?.next) return;
+                setPrevious([...previous(), cursor()]);
+                setCursor(events.value.next);
+              }}
+            >
+              Next events
+            </Button>
+          </Block>
+        </Show>
         <AlertDialog open={removeOpen()} onOpenChange={setRemoveOpen}>
           <AlertDialogPortal>
             <AlertDialogOverlay />
             <AlertDialogContent>
-              <DialogHeader title="Remove SES destination">
-                <p>
-                  Remove the callback destination for {configurationSet}?
-                  Existing event history is retained.
-                </p>
-              </DialogHeader>
-              <DialogFooter>
-                <Button
-                  variant="secondary"
-                  disabled={pending()}
-                  onPress={() => setRemoveOpen(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  variant="destructive"
-                  disabled={pending()}
-                  onPress={() =>
-                    void run(async () => {
-                      await deleteSesDestination(configurationSet!);
-                      setRemoveOpen(false);
-                      destination.refresh();
-                      setNotice('Destination removed.');
-                    })
-                  }
-                >
-                  Confirm removal
-                </Button>
-              </DialogFooter>
-              <Show when={error()}>
-                <FieldError role="alert">{error()}</FieldError>
-              </Show>
+              <Block direction="column" gap="md">
+                <DialogHeader title="Remove SES destination">
+                  <p>
+                    Remove the callback destination for {configurationSet}?
+                    Existing event history is retained.
+                  </p>
+                </DialogHeader>
+                <Show when={error()}>
+                  <FieldError role="alert">{error()}</FieldError>
+                </Show>
+                <DialogFooter>
+                  <Button
+                    variant="secondary"
+                    disabled={pending()}
+                    onPress={() => setRemoveOpen(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    disabled={pending()}
+                    onPress={() =>
+                      void run(async () => {
+                        await deleteSesDestination(configurationSet!);
+                        setRemoveOpen(false);
+                        destination.refresh();
+                        setNotice('Destination removed.');
+                      })
+                    }
+                  >
+                    Confirm removal
+                  </Button>
+                </DialogFooter>
+              </Block>
             </AlertDialogContent>
           </AlertDialogPortal>
         </AlertDialog>

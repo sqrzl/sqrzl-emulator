@@ -7,12 +7,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+sqrzl-core.workspace = true
 base64.workspace = true
 chrono.workspace = true
 hex.workspace = true
 hmac.workspace = true
 http.workspace = true
-http-body-util.workspace = true
 hyper.workspace = true
 midge.workspace = true
 reqwest.workspace = true
@@ -24,4 +24,6 @@ tokio.workspace = true
 tracing.workspace = true
 urlencoding.workspace = true
 uuid.workspace = true
-sqrzl-core.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true

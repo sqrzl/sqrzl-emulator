@@ -1,4 +1,5 @@
 import { SearchIcon } from '@askrjs/lucide';
+import { Show } from '@askrjs/askr/control';
 import { resource } from '@askrjs/askr/resources';
 import { Button, ButtonGroup, Field, Block } from '@askrjs/themes/components';
 import { Input, Label } from '@askrjs/themes/components';
@@ -71,12 +72,14 @@ export default function SearchForm({
           </Field>
         </Block>
         <ButtonGroup attached={false}>
-          <Button type="submit">
+          <Button type="submit" variant="secondary">
             <SearchIcon aria-hidden="true" /> Search
           </Button>
-          <Button type="button" variant="secondary" onPress={clearSearch}>
-            Clear
-          </Button>
+          <Show when={Boolean(defaultValue)}>
+            <Button type="button" variant="ghost" onPress={clearSearch}>
+              Clear
+            </Button>
+          </Show>
         </ButtonGroup>
       </Block>
     </form>

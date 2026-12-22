@@ -19,7 +19,9 @@ import { mailboxMessagesListKey } from '../keys';
 import { deleteMessage, listMessagePage } from '../messages.query';
 import { formatRelativeTime } from '@/shared/format';
 import { mailMessagePath } from '@/shared/routes';
+import { statusTone } from '@/shared/status';
 import DataTableSection from '@/components/collections/data-table-section';
+import Timestamp from '@/components/data-display/timestamp';
 import MessageDeleteDialog from './message-delete-dialog';
 import MessageDetails from './message-details';
 
@@ -31,12 +33,6 @@ function formatAddress(address: MailAddressList[number]): string {
 
 function formatAddressList(addresses: MailAddressList): string {
   return addresses.map(formatAddress).join(', ') || 'Unknown';
-}
-
-function deliveryStateTone(
-  state: MessageSummary['delivery_state']
-): 'secondary' | 'outline' {
-  return state === 'rejected' || state === 'bounced' ? 'outline' : 'secondary';
 }
 
 export default function MessageTable({ mailboxName }: { mailboxName: string }) {
@@ -144,7 +140,10 @@ export default function MessageTable({ mailboxName }: { mailboxName: string }) {
                             <ChevronRightIcon aria-hidden="true" />
                           )}
                         </Button>
-                        {formatRelativeTime(message.received_at)}
+                        <Timestamp
+                          value={message.received_at}
+                          relative={formatRelativeTime(message.received_at)}
+                        />
                       </Block>
                     </TableCell>
                     <TableCell>{formatAddressList([message.from])}</TableCell>
@@ -159,9 +158,7 @@ export default function MessageTable({ mailboxName }: { mailboxName: string }) {
                       </Link>
                     </TableCell>
                     <TableCell>
-                      <Badge
-                        variant={deliveryStateTone(message.delivery_state)}
-                      >
+                      <Badge variant={statusTone(message.delivery_state)}>
                         {message.delivery_state}
                       </Badge>
                     </TableCell>
@@ -193,7 +190,6 @@ export default function MessageTable({ mailboxName }: { mailboxName: string }) {
                           <MessageDetails
                             mailboxName={mailboxName}
                             messageId={message.message_id}
-                            inline
                           />
                         </div>
                       </TableCell>

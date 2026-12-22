@@ -66,7 +66,7 @@ reuse an existing server. CI installs Chromium and runs the same desktop/mobile
 journeys. `npm run gen` uses the pinned generator and formats its output; CI fails
 when regeneration changes the committed client.
 
-Node 24.15+ (24.x) or Node 26+ is required. CI and the container build use Node 26.
+Node 26+ is required. CI and the container build use Node 26.
 
 ## Dependencies
 
@@ -76,21 +76,21 @@ as its HTTP transport. Keep `package.json` and `package-lock.json` in sync;
 
 | Package          | Declared version |
 | ---------------- | ---------------: |
-| `@askrjs/askr`   |          `0.5.1` |
-| `@askrjs/auth`   |          `0.5.1` |
-| `@askrjs/charts` |          `0.5.0` |
-| `@askrjs/lucide` |          `0.5.1` |
-| `@askrjs/themes` |          `0.5.1` |
-| `@askrjs/ui`     |          `0.5.0` |
-| `@askrjs/vite`   |          `0.5.0` |
+| `@askrjs/askr`   |          `0.7.0` |
+| `@askrjs/auth`   |          `0.7.0` |
+| `@askrjs/charts` |          `0.7.0` |
+| `@askrjs/lucide` |          `0.7.0` |
+| `@askrjs/themes` |          `0.7.0` |
+| `@askrjs/ui`     |          `0.7.0` |
+| `@askrjs/vite`   |          `0.7.0` |
 | `@fgrzl/fetch`   |         `^2.0.0` |
 | `@fgrzl/fetch-gen` |        `2.0.0` |
-| `@playwright/test` |       `1.65.1` |
-| `@types/node`    |        `^26.6.6` |
+| `@playwright/test` |       `1.66.1` |
+| `@types/node`    |       `^26.6.12` |
 | `jiti`           |         `^2.7.0` |
-| `jsdom`          |        `^31.0.1` |
-| `typescript`     |         `^7.0.2` |
-| `vite-plus`      |          `1.6.0` |
+| `jsdom`          |         `31.2.0` |
+| `typescript`     |         `^7.1.2` |
+| `vite-plus`      |         `1.11.1` |
 
 ## Routes
 
