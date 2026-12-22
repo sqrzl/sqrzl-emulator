@@ -1,4 +1,4 @@
-import { Link } from '@askrjs/askr/router';
+import { currentRoute, Link } from '@askrjs/askr/router';
 import { LogOutIcon, MoonIcon, SunIcon } from '@askrjs/lucide';
 import {
   Brand,
@@ -17,12 +17,14 @@ import { isDevAuthBypassed } from '@/features/auth';
 import {
   adminBucketsPath,
   adminMailboxesPath,
+  adminSectionOf,
   adminTextsPath,
   logoutPath,
 } from '@/shared/routes';
 
 export default function AppLayout({ children }: { children?: unknown }) {
   const showLogout = !isDevAuthBypassed();
+  const section = adminSectionOf(currentRoute().path);
 
   return (
     <>
@@ -52,13 +54,16 @@ export default function AppLayout({ children }: { children?: unknown }) {
               </Brand>
             </NavBrand>
             <NavGroup>
-              <NavLink href={adminBucketsPath()} match="prefix">
+              <NavLink href={adminBucketsPath()} active={section === 'buckets'}>
                 Buckets
               </NavLink>
-              <NavLink href={adminMailboxesPath()} match="prefix">
+              <NavLink
+                href={adminMailboxesPath()}
+                active={section === 'mailboxes'}
+              >
                 Mailboxes
               </NavLink>
-              <NavLink href={adminTextsPath()} match="prefix">
+              <NavLink href={adminTextsPath()} active={section === 'texts'}>
                 Texts
               </NavLink>
             </NavGroup>

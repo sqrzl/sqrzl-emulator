@@ -40,7 +40,7 @@
 }
 
 :where([data-sqrzl-slot='inline-message-details']) {
-  padding: var(--ak-space-4);
+  padding: var(--ak-space-md);
   border: 1px solid var(--ak-color-border-subtle);
   border-radius: var(--ak-radius-lg);
   background: var(--ak-color-surface-muted);
@@ -95,6 +95,92 @@
   white-space: nowrap;
 }
 
+:where([data-sqrzl-slot='storage-table-scroll'])
+  :where([data-slot='table-header-cell'], [data-slot='table-cell']) {
+  padding-inline: var(--ak-space-sm);
+}
+
+:where([data-sqrzl-slot='storage-table-scroll'])
+  :where(
+    [data-slot='table-header-cell'],
+    [data-slot='table-cell']
+  ):first-child {
+  padding-inline-start: var(--ak-space-md);
+}
+
+:where([data-sqrzl-slot='storage-table-scroll'])
+  :where([data-slot='table-header-cell'], [data-slot='table-cell']):last-child {
+  padding-inline-end: var(--ak-space-md);
+}
+
+:where([data-sqrzl-slot='storage-table-scroll']) :where(time) {
+  white-space: nowrap;
+}
+
+/* Two-column name/value tables wrap long values instead of scrolling. */
+:where(
+    [data-sqrzl-slot='storage-table-scroll'][data-sqrzl-table-width='summary']
+  )
+  :where(time) {
+  white-space: normal;
+}
+
+:where(
+    [data-sqrzl-slot='storage-table-scroll'][data-sqrzl-table-width='summary']
+  )
+  > :where([data-slot='table']) {
+  min-inline-size: 0;
+  table-layout: fixed;
+}
+
+:where(
+    [data-sqrzl-slot='storage-table-scroll'][data-sqrzl-table-width='summary']
+  )
+  :where([data-slot='table-header-cell'], [data-slot='table-cell']) {
+  vertical-align: baseline;
+  overflow-wrap: anywhere;
+}
+
+:where(
+    [data-sqrzl-slot='storage-table-scroll'][data-sqrzl-table-width='summary']
+  )
+  :where(
+    [data-slot='table-header-cell'],
+    [data-slot='table-cell']
+  ):first-child {
+  inline-size: 13rem;
+}
+
+/* Line the trail up with the page title below it. */
+:where([data-sqrzl-slot='storage-breadcrumbs'])
+  :where([data-slot='breadcrumb-list']) {
+  gap: var(--ak-space-sm);
+}
+
+:where([data-sqrzl-slot='storage-breadcrumbs'])
+  :where([data-slot='breadcrumb-link'], [data-slot='breadcrumb-page']) {
+  padding-inline: 0;
+}
+
+/* The theme leaves the native file button unstyled and top-aligned. */
+:where([data-sqrzl-slot='storage-dialog-form']) :where(input[type='file']) {
+  padding-block: calc((var(--ak-density-control-height-md) - 1.5rem) / 2 - 1px);
+  padding-inline-start: var(--ak-space-sm);
+}
+
+:where([data-sqrzl-slot='storage-dialog-form'])
+  :where(input[type='file'])::file-selector-button {
+  block-size: 1.5rem;
+  margin-inline-end: var(--ak-space-sm);
+  padding-inline: var(--ak-space-sm);
+  border: 1px solid var(--ak-color-border);
+  border-radius: var(--ak-radius-sm);
+  background: var(--ak-color-surface-muted);
+  color: var(--ak-color-text);
+  font: inherit;
+  line-height: 1;
+}
+
 :where([data-sqrzl-slot='application-main']) {
   flex: 1 1 auto;
   min-inline-size: 0;
@@ -111,6 +197,16 @@
 }
 
 @media (max-width: 39.999rem) {
+  :where(
+      [data-sqrzl-slot='storage-table-scroll'][data-sqrzl-table-width='summary']
+    )
+    :where(
+      [data-slot='table-header-cell'],
+      [data-slot='table-cell']
+    ):first-child {
+    inline-size: 8.5rem;
+  }
+
   :where([data-sqrzl-slot='storage-detail-actions']) {
     inline-size: 100%;
   }

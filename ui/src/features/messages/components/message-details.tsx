@@ -1,15 +1,16 @@
 import { For, Show } from '@askrjs/askr/control';
 import { resource } from '@askrjs/askr/resources';
 import { state } from '@askrjs/askr';
-import { Link } from '@askrjs/askr/router';
-import { ArrowLeftIcon, DownloadIcon } from '@askrjs/lucide';
+import { DownloadIcon } from '@askrjs/lucide';
 import {
+  Badge,
   Button,
   DataTable,
   EmptyState,
   FieldError,
   Spinner,
   Block,
+  Text,
   Toolbar,
 } from '@askrjs/themes/components';
 import {
@@ -27,7 +28,8 @@ import {
   MessageTag,
 } from '@/adapters/api.g';
 import { formatByteCount, formatRelativeTime } from '@/shared/format';
-import { mailboxPath } from '@/shared/routes';
+import { statusTone } from '@/shared/status';
+import Timestamp from '@/components/data-display/timestamp';
 import {
   downloadMessageAttachment,
   downloadMessageContent,
@@ -39,11 +41,9 @@ import SesEventsPanel from './ses-events-panel';
 export default function MessageDetails({
   mailboxName,
   messageId,
-  inline = false,
 }: {
   mailboxName: string;
   messageId: string;
-  inline?: boolean;
 }) {
   const detail = resource(
     ({ signal }) =>
@@ -146,29 +146,6 @@ export default function MessageDetails({
 
   return (
     <Block direction="column" gap="md">
-      <Block
-        direction="row"
-        data-sqrzl-slot="mail-message-actions"
-        align="center"
-        gap="xs"
-        style={{ flexWrap: 'wrap' }}
-      >
-        {!inline ? (
-          <Button variant="secondary" asChild>
-            <Link href={mailboxPath(mailboxName)}>
-              <ArrowLeftIcon aria-hidden="true" /> Back to mailbox
-            </Link>
-          </Button>
-        ) : null}
-        <Button
-          onPress={() => void downloadContent()}
-          disabled={contentDownloadPending()}
-        >
-          <DownloadIcon aria-hidden="true" />
-          {contentDownloadPending() ? 'Downloading...' : 'Download raw content'}
-        </Button>
-      </Block>
-
       <Show when={downloadError()}>
         <FieldError role="alert">{downloadError()}</FieldError>
       </Show>
@@ -194,10 +171,21 @@ export default function MessageDetails({
               <Block direction="column" gap="sm">
                 <Toolbar
                   title={<span id="mail-message-summary-title">Summary</span>}
+                  actions={
+                    <Button
+                      onPress={() => void downloadContent()}
+                      disabled={contentDownloadPending()}
+                    >
+                      <DownloadIcon aria-hidden="true" />
+                      {contentDownloadPending()
+                        ? 'Downloading...'
+                        : 'Download raw content'}
+                    </Button>
+                  }
                 />
                 <DataTable
                   data-sqrzl-slot="storage-table-scroll"
-                  data-sqrzl-table-width="detail"
+                  data-sqrzl-table-width="summary"
                 >
                   <Table>
                     <TableBody>
@@ -212,7 +200,11 @@ export default function MessageDetails({
                       <TableRow>
                         <TableHeaderCell>Received</TableHeaderCell>
                         <TableCell>
-                          {formatRelativeTime(message.received_at)}
+                          <Timestamp
+                            value={message.received_at}
+                            relative={formatRelativeTime(message.received_at)}
+                            detailed
+                          />
                         </TableCell>
                       </TableRow>
                       <TableRow>
@@ -243,7 +235,11 @@ export default function MessageDetails({
                       </TableRow>
                       <TableRow>
                         <TableHeaderCell>Delivery state</TableHeaderCell>
-                        <TableCell>{message.delivery_state}</TableCell>
+                        <TableCell>
+                          <Badge variant={statusTone(message.delivery_state)}>
+                            {message.delivery_state}
+                          </Badge>
+                        </TableCell>
                       </TableRow>
                       <TableRow>
                         <TableHeaderCell>Delivery detail</TableHeaderCell>
@@ -278,7 +274,7 @@ export default function MessageDetails({
                 >
                   <DataTable
                     data-sqrzl-slot="storage-table-scroll"
-                    data-sqrzl-table-width="detail"
+                    data-sqrzl-table-width="summary"
                   >
                     <Table>
                       <TableHead>
@@ -314,7 +310,7 @@ export default function MessageDetails({
                   />
                   <DataTable
                     data-sqrzl-slot="storage-table-scroll"
-                    data-sqrzl-table-width="detail"
+                    data-sqrzl-table-width="summary"
                   >
                     <Table>
                       <TableHead>
@@ -355,10 +351,27 @@ export default function MessageDetails({
                   title={<span id="mail-message-body-title">Body</span>}
                 />
                 <Show when={Boolean(message.body_text)}>
-                  <pre>{message.body_text ?? ''}</pre>
+                  <Block direction="column" gap="xs">
+                    <Text size="sm" tone="muted">
+                      Plain text
+                    </Text>
+                    <pre data-sqrzl-slot="text-payload">
+                      {message.body_text ?? ''}
+                    </pre>
+                  </Block>
                 </Show>
                 <Show when={Boolean(message.body_html)}>
-                  <pre>{message.body_html ?? ''}</pre>
+                  <Block direction="column" gap="xs">
+                    <Text size="sm" tone="muted">
+                      HTML source
+                    </Text>
+                    <pre data-sqrzl-slot="text-payload">
+                      {message.body_html ?? ''}
+                    </pre>
+                  </Block>
+                </Show>
+                <Show when={!message.body_text && !message.body_html}>
+                  <p>No body was captured for this message.</p>
                 </Show>
               </Block>
             </section>
@@ -384,7 +397,11 @@ export default function MessageDetails({
                           <TableHeaderCell>Filename</TableHeaderCell>
                           <TableHeaderCell>Content type</TableHeaderCell>
                           <TableHeaderCell>Size</TableHeaderCell>
-                          <TableHeaderCell>Actions</TableHeaderCell>
+                          <TableHeaderCell>
+                            <Block direction="row" justify="end">
+                              Actions
+                            </Block>
+                          </TableHeaderCell>
                         </TableRow>
                       </TableHead>
                       <TableBody>
@@ -400,22 +417,24 @@ export default function MessageDetails({
                                 {formatByteCount(attachment.size)}
                               </TableCell>
                               <TableCell>
-                                <Button
-                                  variant="secondary"
-                                  disabled={
-                                    attachmentDownloadPendingId() ===
+                                <Block direction="row" justify="end">
+                                  <Button
+                                    variant="secondary"
+                                    disabled={
+                                      attachmentDownloadPendingId() ===
+                                      attachment.filename
+                                    }
+                                    onPress={() =>
+                                      void downloadAttachment(attachment)
+                                    }
+                                  >
+                                    <DownloadIcon aria-hidden="true" />
+                                    {attachmentDownloadPendingId() ===
                                     attachment.filename
-                                  }
-                                  onPress={() =>
-                                    void downloadAttachment(attachment)
-                                  }
-                                >
-                                  <DownloadIcon aria-hidden="true" />
-                                  {attachmentDownloadPendingId() ===
-                                  attachment.filename
-                                    ? 'Downloading...'
-                                    : 'Download'}
-                                </Button>
+                                      ? 'Downloading...'
+                                      : 'Download'}
+                                  </Button>
+                                </Block>
                               </TableCell>
                             </TableRow>
                           )}

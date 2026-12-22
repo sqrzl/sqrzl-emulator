@@ -58,8 +58,17 @@ export function formatBytes(size: number): string {
   return `${mib.toFixed(mib >= 10 ? 0 : 1)} MiB`;
 }
 
+export function formatCount(
+  count: number,
+  singular: string,
+  plural = `${singular}s`
+): string {
+  return `${count.toLocaleString()} ${count === 1 ? singular : plural}`;
+}
+
 export function formatByteCount(size: number): string {
-  return `${formatBytes(size)} (${size.toLocaleString()} bytes)`;
+  const exact = formatCount(size, 'byte');
+  return size < 1024 ? exact : `${formatBytes(size)} (${exact})`;
 }
 
 export function formatTextProvider(provider: string): string {

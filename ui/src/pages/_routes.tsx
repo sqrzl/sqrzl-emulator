@@ -6,7 +6,7 @@ import AppLayout from './app/_layout';
 import { resolveAdminSession } from '@/features/auth';
 import { registerAuthRoutes } from './auth/_routes';
 import { requireUser } from '@askrjs/auth';
-import { adminBucketsPath, loginPath } from '@/shared/routes';
+import { adminBucketsPath, loginPath, pageTitle } from '@/shared/routes';
 
 export const routeRegistry = createRouteRegistry(
   () => {
@@ -16,7 +16,9 @@ export const routeRegistry = createRouteRegistry(
       group({ layout: AppLayout, auth: requireUser() }, () => {
         registerAppRoutes();
       });
-      fallback(NotFoundPage);
+      group({ meta: { title: pageTitle('Page not found') } }, () => {
+        fallback(NotFoundPage);
+      });
     });
   },
   {

@@ -20,7 +20,9 @@ import { textMessageListKey } from '../keys';
 import { deleteTextMessage, listTextMessagePage } from '../messages.query';
 import { formatRelativeTime, formatTextProvider } from '@/shared/format';
 import { textMessagePath } from '@/shared/routes';
+import { statusTone } from '@/shared/status';
 import DataTableSection from '@/components/collections/data-table-section';
+import Timestamp from '@/components/data-display/timestamp';
 import MessageDeleteDialog from './message-delete-dialog';
 import MessageDetails from './message-details';
 
@@ -121,7 +123,10 @@ export default function MessageTable({ peer }: { peer: string }) {
                             <ChevronRightIcon aria-hidden="true" />
                           )}
                         </Button>
-                        {formatRelativeTime(item.created_at)}
+                        <Timestamp
+                          value={item.created_at}
+                          relative={formatRelativeTime(item.created_at)}
+                        />
                       </Block>
                     </TableCell>
                     <TableCell>
@@ -145,13 +150,7 @@ export default function MessageTable({ peer }: { peer: string }) {
                       </Badge>
                     </TableCell>
                     <TableCell>
-                      <Badge
-                        variant={
-                          item.delivery_state === 'failed'
-                            ? 'outline'
-                            : 'secondary'
-                        }
-                      >
+                      <Badge variant={statusTone(item.delivery_state)}>
                         {item.delivery_state}
                       </Badge>
                     </TableCell>

@@ -1,5 +1,6 @@
 import { resource } from '@askrjs/askr/resources';
 import { currentRoute, Link } from '@askrjs/askr/router';
+import { ArrowLeftIcon } from '@askrjs/lucide';
 import {
   Button,
   EmptyState,
@@ -14,7 +15,11 @@ import {
   findObjectByBlobId,
   loadObjectMetadata,
 } from '@/features/objects';
-import { blobFileName } from '@/features/storage';
+import {
+  blobFileName,
+  blobParentPath,
+  blobParentPrefix,
+} from '@/features/storage';
 import { bucketPath } from '@/shared/routes';
 
 export default function Blob({
@@ -94,6 +99,16 @@ export default function Blob({
         data-sqrzl-slot="storage-page-header"
         title={blobFileName(resolvedBlobKey)}
         description={resolvedBlobKey}
+        actions={
+          <Button variant="secondary" asChild>
+            <Link href={blobParentPath(bucketName, resolvedBlobKey)}>
+              <ArrowLeftIcon aria-hidden="true" />{' '}
+              {blobParentPrefix(resolvedBlobKey)
+                ? 'Back to folder'
+                : 'Back to bucket'}
+            </Link>
+          </Button>
+        }
       />
 
       <BlobDetails bucketName={bucketName} blobKey={resolvedBlobKey} />

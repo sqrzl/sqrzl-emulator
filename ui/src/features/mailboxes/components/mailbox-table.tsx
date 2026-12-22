@@ -19,6 +19,7 @@ import { deleteMailbox, listMailboxPage } from '../mailboxes.query';
 import { formatRelativeTime } from '@/shared/format';
 import { mailboxPath } from '@/shared/routes';
 import DataTableSection from '@/components/collections/data-table-section';
+import Timestamp from '@/components/data-display/timestamp';
 import MailboxDeleteDialog from './mailbox-delete-dialog';
 
 export default function MailboxTable() {
@@ -97,9 +98,14 @@ export default function MailboxTable() {
                   </TableCell>
                   <TableCell>{mailbox.message_count}</TableCell>
                   <TableCell>
-                    {mailbox.last_received_at
-                      ? formatRelativeTime(mailbox.last_received_at)
-                      : 'Never'}
+                    {mailbox.last_received_at ? (
+                      <Timestamp
+                        value={mailbox.last_received_at}
+                        relative={formatRelativeTime(mailbox.last_received_at)}
+                      />
+                    ) : (
+                      'Never'
+                    )}
                   </TableCell>
                   <TableCell>
                     <Block direction="row" justify="end" align="center">

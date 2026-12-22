@@ -20,6 +20,7 @@ import { formatByteCount, formatRelativeTime } from '@/shared/format';
 import { blobPath, bucketFolderPath } from '@/shared/routes';
 import BlobDeleteDialog from './blob-delete-dialog';
 import DataTableSection from '@/components/collections/data-table-section';
+import Timestamp from '@/components/data-display/timestamp';
 
 export default function BlobTable({
   bucketName,
@@ -139,9 +140,9 @@ export default function BlobTable({
                   <TableCell>
                     <Badge variant="secondary">Folder</Badge>
                   </TableCell>
-                  <TableCell>-</TableCell>
-                  <TableCell>-</TableCell>
-                  <TableCell>-</TableCell>
+                  <TableCell>—</TableCell>
+                  <TableCell>—</TableCell>
+                  <TableCell>—</TableCell>
                   <TableCell />
                 </TableRow>
               )}
@@ -170,7 +171,10 @@ export default function BlobTable({
                   </TableCell>
                   <TableCell>{formatByteCount(blob.size)}</TableCell>
                   <TableCell>
-                    {formatRelativeTime(blob.last_modified)}
+                    <Timestamp
+                      value={blob.last_modified}
+                      relative={formatRelativeTime(blob.last_modified)}
+                    />
                   </TableCell>
                   <TableCell>
                     <Block direction="row" justify="end" align="center">
