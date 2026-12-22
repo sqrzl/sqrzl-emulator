@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+sqrzl-core.workspace = true
 base64.workspace = true
 chrono.workspace = true
 crc32c.workspace = true
@@ -20,10 +21,6 @@ tokio.workspace = true
 tracing.workspace = true
 urlencoding.workspace = true
 uuid.workspace = true
-sqrzl-core.workspace = true
 
 [features]
 test-support = []
-
-[target.'cfg(unix)'.dependencies]
-libc.workspace = true
