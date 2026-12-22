@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+sqrzl-core.workspace = true
+sqrzl-storage.workspace = true
 base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
@@ -30,8 +32,6 @@ tokio.workspace = true
 tracing.workspace = true
 urlencoding.workspace = true
 uuid.workspace = true
-sqrzl-core.workspace = true
-sqrzl-storage.workspace = true
 
 [dev-dependencies]
 rand.workspace = true

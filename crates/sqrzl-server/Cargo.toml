@@ -10,7 +10,19 @@ description = "A multi-provider blob and object storage emulator for S3, Azure B
 repository.workspace = true
 keywords = ["s3", "azure", "gcs", "oci", "storage", "emulator"]
 
+[lib]
+name = "sqrzl_emulator"
+
+[[bin]]
+name = "sqrzl-emulator"
+path = "src/main.rs"
+
 [dependencies]
+sqrzl-core.workspace = true
+sqrzl-messaging.workspace = true
+sqrzl-object.workspace = true
+sqrzl-storage.workspace = true
+sqrzl-vault.workspace = true
 base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
@@ -29,13 +41,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 urlencoding.workspace = true
 uuid.workspace = true
-sqrzl-core.workspace = true
-sqrzl-storage.workspace = true
-sqrzl-object.workspace = true
-sqrzl-messaging.workspace = true
-sqrzl-vault.workspace = true
 
 [dev-dependencies]
+sqrzl-storage = { workspace = true, features = ["test-support"] }
+cntryl-stress.workspace = true
 crc32c.workspace = true
 flate2.workspace = true
 hex.workspace = true
@@ -43,8 +52,6 @@ hmac.workspace = true
 hyper-util.workspace = true
 sha1.workspace = true
 sha2.workspace = true
-sqrzl-storage = { workspace = true, features = ["test-support"] }
-cntryl-stress = { git = "https://github.com/cntryl/stress", rev = "e0ec8103a0cc59e9a1bd13d46070eb9b183104a5", package = "cntryl-stress" }
 
 [[bench]]
 name = "tier1_hotpath"
@@ -85,10 +92,3 @@ harness = false
 [[bench]]
 name = "tier4_integration_oci_multipart_stream"
 harness = false
-
-[lib]
-name = "sqrzl_emulator"
-
-[[bin]]
-name = "sqrzl-emulator"
-path = "src/main.rs"
