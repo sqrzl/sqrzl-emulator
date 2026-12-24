@@ -1,41 +1,37 @@
 import { state } from '@askrjs/askr';
-import { Show } from '@askrjs/askr/control';
 import { RadioIcon } from '@askrjs/lucide';
-import { Button, Field, FieldError, Block } from '@askrjs/themes/components';
 import {
+  Block,
+  Button,
   Dialog,
   DialogClose,
   DialogContent,
   DialogOverlay,
   DialogPortal,
+  Field,
+  FieldError,
   Input,
   Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectItemText,
-  SelectPortal,
-  SelectTrigger,
-  SelectValue,
 } from '@askrjs/themes/components';
 import type { TextProvider } from '@/adapters/api.g';
 import { saveTextDestination } from '../texts.query';
 import DialogFooter from '@/components/dialog/dialog-footer';
 import DialogForm from '@/components/dialog/dialog-form';
 import DialogHeader from '@/components/dialog/dialog-header';
+import ProviderField from './provider-field';
 
 export default function DestinationDialog() {
   const [open, setOpen] = state(false);
   const [provider, setProvider] = state<TextProvider>('twilio');
   const [pending, setPending] = state(false);
   const [error, setError] = state('');
-  let numberInput: HTMLInputElement | null = null;
-  let callbackInput: HTMLInputElement | null = null;
 
-  async function submit(event: Event): Promise<void> {
+  async function submit(event: Event) {
     event.preventDefault();
-    const localNumber = numberInput?.value.trim() ?? '';
-    const callbackUrl = callbackInput?.value.trim() ?? '';
+    if (pending() || !(event.target instanceof HTMLFormElement)) return;
+    const form = new FormData(event.target);
+    const localNumber = String(form.get('number') ?? '').trim();
+    const callbackUrl = String(form.get('url') ?? '').trim();
     if (!localNumber || !callbackUrl) {
       setError('Local number and callback URL are required.');
       return;
@@ -62,7 +58,13 @@ export default function DestinationDialog() {
 
   return (
     <>
-      <Button variant="secondary" onPress={() => setOpen(true)}>
+      <Button
+        variant="secondary"
+        onPress={() => {
+          setError('');
+          setOpen(true);
+        }}
+      >
         <RadioIcon aria-hidden="true" /> Configure destination
       </Button>
       <Dialog open={open()} onOpenChange={setOpen}>
@@ -72,72 +74,44 @@ export default function DestinationDialog() {
             <Block direction="column" gap="md">
               <DialogHeader title="Configure text destination">
                 <p>
-                  Callbacks are restricted to allowlisted hosts and never follow
-                  redirects.
+                  Send inbound texts for this number to an allowed callback URL.
+                  Redirects are disabled.
                 </p>
               </DialogHeader>
               <DialogForm onSubmit={(event) => void submit(event)}>
-                <Field>
-                  <Label for="destination-provider">Provider</Label>
-                  <Select
-                    id="destination-provider"
-                    value={provider()}
-                    onValueChange={(value) =>
-                      setProvider(value as TextProvider)
-                    }
-                  >
-                    <SelectTrigger aria-label="Destination provider">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectPortal>
-                      <SelectContent>
-                        <SelectItem value="twilio">
-                          <SelectItemText>Twilio</SelectItemText>
-                        </SelectItem>
-                        <SelectItem value="sns">
-                          <SelectItemText>Amazon SNS</SelectItemText>
-                        </SelectItem>
-                        <SelectItem value="aws-sms-voice-v2">
-                          <SelectItemText>AWS SMS Voice v2</SelectItemText>
-                        </SelectItem>
-                        <SelectItem value="acs">
-                          <SelectItemText>
-                            Azure Communication Services
-                          </SelectItemText>
-                        </SelectItem>
-                      </SelectContent>
-                    </SelectPortal>
-                  </Select>
-                </Field>
+                <ProviderField
+                  id="destination-provider"
+                  value={provider()}
+                  onChange={setProvider}
+                  disabled={pending()}
+                />
                 <Field>
                   <Label for="destination-number">
                     Local number or identity
                   </Label>
                   <Input
                     id="destination-number"
+                    name="number"
                     type="tel"
                     required
+                    disabled={pending()}
                     placeholder="+15557654321"
-                    ref={(node: Element | null) => {
-                      numberInput = node as HTMLInputElement | null;
-                    }}
                   />
                 </Field>
                 <Field>
                   <Label for="destination-url">Callback URL</Label>
                   <Input
                     id="destination-url"
+                    name="url"
                     type="url"
                     required
+                    disabled={pending()}
                     placeholder="http://127.0.0.1:8080/texts"
-                    ref={(node: Element | null) => {
-                      callbackInput = node as HTMLInputElement | null;
-                    }}
                   />
                 </Field>
-                <Show when={error()}>
+                {error() ? (
                   <FieldError role="alert">{error()}</FieldError>
-                </Show>
+                ) : null}
                 <DialogFooter>
                   <DialogClose asChild>
                     <Button variant="secondary" disabled={pending()}>
@@ -145,7 +119,7 @@ export default function DestinationDialog() {
                     </Button>
                   </DialogClose>
                   <Button type="submit" disabled={pending()}>
-                    {pending() ? 'Saving...' : 'Save destination'}
+                    {pending() ? 'Saving…' : 'Save destination'}
                   </Button>
                 </DialogFooter>
               </DialogForm>

@@ -1,3 +1,5 @@
+import { mockFetch } from './mock-fetch';
+import { setTimeout as delay } from 'node:timers/promises';
 import { cleanupApp, createSPA } from '@askrjs/askr/boot';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { routeRegistry } from '@/pages/_routes';
@@ -60,21 +62,18 @@ function responseFor(path: string, next: string | null): unknown {
 }
 
 async function open(path: string, next: string | null = null) {
-  globalThis.fetch = async (input: RequestInfo | URL) => {
-    const url = new URL(
-      input instanceof Request ? input.url : String(input),
-      window.location.origin
-    );
+  mockFetch((request) => {
+    const url = new URL(request.url, window.location.origin);
     const body = responseFor(url.pathname, next);
     return new Response(JSON.stringify(body), {
       headers: { 'content-type': 'application/json' },
     });
-  };
+  });
   root = document.createElement('div');
-  document.body.appendChild(root);
+  document.body.append(root);
   window.history.pushState(null, '', path);
   await createSPA({ root, registry: routeRegistry });
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  await delay(25);
   return root;
 }
 
@@ -98,12 +97,12 @@ describe('display formatting', () => {
   });
 
   it('makes failures stand out from successful deliveries', () => {
-    expect(['bounced', 'rejected', 'failed'].map(statusTone)).toEqual([
+    expect(['bounced', 'rejected', 'failed'].map((value) => statusTone(value))).toEqual([
       'danger',
       'danger',
       'danger',
     ]);
-    expect(['delivered', 'succeeded'].map(statusTone)).toEqual([
+    expect(['delivered', 'succeeded'].map((value) => statusTone(value))).toEqual([
       'success',
       'success',
     ]);
@@ -131,7 +130,7 @@ describe('admin page chrome', () => {
   it('highlights mailboxes on a message page', async () => {
     const page = await open('/admin/mail/demo%40sqrzl.test/m-1');
     expect(currentNavLabels(page)).toEqual(['Mailboxes']);
-    expect(page.textContent?.match(/Back to mailbox/g)).toHaveLength(1);
+    expect(page.textContent?.match(/Back to mailbox/gu)).toHaveLength(1);
   });
 
   it('shows pagination only when there is another page', async () => {

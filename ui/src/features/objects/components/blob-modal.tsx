@@ -128,6 +128,7 @@ export default function BlobModal({
                   <Input
                     id="blob-key"
                     name="blob-key"
+                    placeholder="Optional"
                     disabled={upload.pending}
                     ref={(node: HTMLInputElement | null) => {
                       blobKeyInput = node;
@@ -153,7 +154,7 @@ export default function BlobModal({
                     </Button>
                   </DialogClose>
                   <Button type="submit" disabled={upload.pending}>
-                    {upload.pending ? 'Uploading...' : 'Upload blob'}
+                    {upload.pending ? 'Uploading…' : 'Upload blob'}
                   </Button>
                 </DialogFooter>
               </DialogForm>

@@ -33,54 +33,46 @@ export default function Blob({
 
   const resolvedBlob = resource(
     async ({ signal }) => {
-      if (blobKeyFromQuery) {
-        await loadObjectMetadata({
-          bucketName,
-          objectKey: blobKeyFromQuery,
-          signal,
-        });
-        return { key: blobKeyFromQuery };
-      }
-
-      return findObjectByBlobId({
-        bucketName,
-        blobId,
-        signal,
-      });
+      const objectKey =
+        blobKeyFromQuery ||
+        (await findObjectByBlobId({ bucketName, blobId, signal }))?.key;
+      return objectKey
+        ? loadObjectMetadata({ bucketName, objectKey, signal })
+        : null;
     },
     [bucketName, blobId, blobKeyFromQuery]
   );
 
-  const resolvedBlobKey = resolvedBlob.value?.key;
+  const blob = resolvedBlob.value;
 
-  if (resolvedBlob.error && !resolvedBlob.value) {
+  if (resolvedBlob.error) {
     return (
       <Page>
         <EmptyState
           title="Blob details could not load"
-          description="Retry the admin API call to see the blob details."
+          description={resolvedBlob.error.message}
           action={<Button onPress={() => resolvedBlob.refresh()}>Retry</Button>}
         />
       </Page>
     );
   }
 
-  if (resolvedBlob.pending && !resolvedBlob.value) {
+  if (resolvedBlob.pending) {
     return (
       <Page>
         <Block direction="row" justify="center" align="center">
-          <Spinner />
+          <Spinner label="Loading blob details" />
         </Block>
       </Page>
     );
   }
 
-  if (!resolvedBlobKey) {
+  if (!blob) {
     return (
       <Page>
         <EmptyState
           title="Blob not found"
-          description="The blob id does not match any blob in this bucket."
+          description="This bucket has no blob with that ID."
           action={
             <Button variant="secondary" asChild>
               <Link href={bucketPath(bucketName)}>Back to bucket</Link>
@@ -93,25 +85,22 @@ export default function Blob({
 
   return (
     <Page>
-      <BlobBreadcrumbs bucketName={bucketName} blobKey={resolvedBlobKey} />
+      <BlobBreadcrumbs bucketName={bucketName} blobKey={blob.key} />
 
       <PageHeader
         data-sqrzl-slot="storage-page-header"
-        title={blobFileName(resolvedBlobKey)}
-        description={resolvedBlobKey}
+        title={blobFileName(blob.key)}
         actions={
           <Button variant="secondary" asChild>
-            <Link href={blobParentPath(bucketName, resolvedBlobKey)}>
+            <Link href={blobParentPath(bucketName, blob.key)}>
               <ArrowLeftIcon aria-hidden="true" />{' '}
-              {blobParentPrefix(resolvedBlobKey)
-                ? 'Back to folder'
-                : 'Back to bucket'}
+              {blobParentPrefix(blob.key) ? 'Back to folder' : 'Back to bucket'}
             </Link>
           </Button>
         }
       />
 
-      <BlobDetails bucketName={bucketName} blobKey={resolvedBlobKey} />
+      <BlobDetails bucketName={bucketName} blob={blob} />
     </Page>
   );
 }

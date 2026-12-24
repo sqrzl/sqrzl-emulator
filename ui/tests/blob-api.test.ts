@@ -1,3 +1,4 @@
+import { mockFetch } from './mock-fetch';
 import { describe, expect, it } from 'vite-plus/test';
 
 import {
@@ -45,9 +46,9 @@ function binaryResponse(
   });
 }
 
-async function readBodyText(
+function readBodyText(
   body: BodyInit | null | undefined
-): Promise<string> {
+): string | Promise<string> {
   if (body === undefined || body === null) {
     return '';
   }
@@ -467,11 +468,7 @@ describe('generated admin feature workflows', () => {
       next: string | null;
     }> = [];
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === 'string' || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, 'http://localhost');
       const method = request.method.toUpperCase();
 
@@ -544,7 +541,7 @@ describe('generated admin feature workflows', () => {
       throw new Error(
         `Unexpected request: ${request.method} ${url.pathname}${url.search}`
       );
-    };
+    });
 
     const signal = new AbortController().signal;
 
@@ -666,11 +663,7 @@ describe('generated admin feature workflows', () => {
       ],
     ]);
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === 'string' || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, 'http://localhost');
       const method = request.method.toUpperCase();
 
@@ -704,7 +697,7 @@ describe('generated admin feature workflows', () => {
       throw new Error(
         `Unexpected request: ${request.method} ${url.pathname}${url.search}`
       );
-    };
+    });
 
     try {
       const count = await deleteAllBucketObjects({

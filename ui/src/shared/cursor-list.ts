@@ -1,5 +1,5 @@
 import { state } from '@askrjs/askr';
-import { createQuery } from '@askrjs/askr/data';
+import { createQuery, type QueryConsistency } from '@askrjs/askr/data';
 import { currentRoute, updateRouteQuery } from '@askrjs/askr/router';
 import { resource } from '@askrjs/askr/resources';
 
@@ -11,6 +11,7 @@ export type CursorPage<T> = {
 export type CursorListController<T> = {
   items: () => T[];
   pending: () => boolean;
+  consistency: () => QueryConsistency;
   error: () => Error | null;
   refresh: () => void;
   search: () => string;
@@ -65,21 +66,19 @@ export function createCursorList<T>(
     signal: AbortSignal;
   }) => Promise<CursorPage<T>>
 ): CursorListController<T> {
-  const route = currentRoute();
-  const [search, setSearchValue] = state(currentSearchFromRoute(queryParam));
-  const [cursor, setCursor] = state<string | undefined>(undefined);
-  const [history, setHistory] = state<Array<string | undefined>>([]);
-  const routeSearch = route.query.get(queryParam)?.trim() ?? '';
-  const activeSearch = search();
+  const routeSearch = currentSearchFromRoute(queryParam);
+  const [search, setSearchValue] = state(routeSearch);
+  const [cursor, setCursor] = state<string | null>(null);
+  const [history, setHistory] = state<Array<string | null>>([]);
+  const currentSearch = search();
   const currentCursor = cursor();
-  const currentSearch = activeSearch;
   const queryKey = `${keyPrefix}:search=${currentSearch}:cursor=${currentCursor ?? ''}`;
 
   const query = createQuery<CursorPage<T>>({
     key: queryKey,
     fetch: cacheFetchForQueryKey(queryKey, ({ signal }) =>
       fetchPage({
-        next: currentCursor,
+        next: currentCursor ?? undefined,
         search: currentSearch || undefined,
         signal,
       })
@@ -88,13 +87,13 @@ export function createCursorList<T>(
 
   function setSearch(value: string) {
     const nextValue = value.trim();
-    if (nextValue === routeSearch && nextValue === activeSearch) {
+    if (nextValue === routeSearch && nextValue === currentSearch) {
       return;
     }
 
     writeSearchParam(queryParam, nextValue);
     setSearchValue(nextValue);
-    setCursor(undefined);
+    setCursor(null);
     setHistory([]);
   }
 
@@ -104,10 +103,10 @@ export function createCursorList<T>(
     }
 
     setSearchValue(routeSearch);
-    setCursor(undefined);
+    setCursor(null);
     setHistory([]);
     return null;
-  }, [routeSearch]);
+  }, [routeSearch, search()]);
 
   function next() {
     const token = query.data?.next;
@@ -123,14 +122,15 @@ export function createCursorList<T>(
     if (stack.length === 0) {
       return;
     }
-    const previousCursor = stack[stack.length - 1];
+    const previousCursor = stack.at(-1);
     setHistory(stack.slice(0, -1));
-    setCursor(previousCursor);
+    setCursor(previousCursor ?? null);
   }
 
   return {
     items: () => query.data?.items ?? [],
     pending: () => query.loading,
+    consistency: () => query.consistency,
     error: () => (query.error as Error | null) ?? null,
     refresh: () => void query.refresh(),
     search,

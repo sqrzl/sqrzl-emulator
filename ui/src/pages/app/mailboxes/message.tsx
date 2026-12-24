@@ -1,6 +1,6 @@
 import { Link } from '@askrjs/askr/router';
 import { ArrowLeftIcon } from '@askrjs/lucide';
-import { Block, Button, Page, PageHeader } from '@askrjs/themes/components';
+import { Button, Page, PageHeader } from '@askrjs/themes/components';
 import { MessageDetails } from '@/features/messages';
 import { mailboxPath } from '@/shared/routes';
 
@@ -15,16 +15,14 @@ export default function MailMessagePage({
     <Page>
       <PageHeader
         data-sqrzl-slot="storage-page-header"
-        title={`Message ${messageId}`}
-        description="Inspect message headers, body, and attachment contents."
+        title="Message"
+        description={mailboxName}
         actions={
-          <Block direction="row" gap="xs" style={{ flexWrap: 'wrap' }}>
-            <Button variant="secondary" asChild>
-              <Link href={mailboxPath(mailboxName)}>
-                <ArrowLeftIcon aria-hidden="true" /> Back to mailbox
-              </Link>
-            </Button>
-          </Block>
+          <Button variant="secondary" asChild>
+            <Link href={mailboxPath(mailboxName)}>
+              <ArrowLeftIcon aria-hidden="true" /> Back to mailbox
+            </Link>
+          </Button>
         }
       />
 

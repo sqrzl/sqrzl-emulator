@@ -472,10 +472,9 @@ fn object_range_response(
                 Some((data, len, content_range)),
             )
         }
-        Err(response) => current_delete_marker(storage, bucket, key).map_or_else(
-            || *response,
-            |marker| delete_marker_response(storage, bucket, req, req_id, &marker, false, false),
-        ),
+        Err(response) => current_delete_marker(storage, bucket, key).map_or(*response, |marker| {
+            delete_marker_response(storage, bucket, req, req_id, &marker, false, false)
+        }),
     }
 }
 
@@ -495,10 +494,9 @@ fn object_full_response(
         bounded::payload(storage.as_ref(), bucket, key, None, None, req_id)
     }) {
         Ok(obj) => object_payload_response(storage, bucket, req, req_id, obj, StatusCode::OK, None),
-        Err(response) => current_delete_marker(storage, bucket, key).map_or_else(
-            || *response,
-            |marker| delete_marker_response(storage, bucket, req, req_id, &marker, false, false),
-        ),
+        Err(response) => current_delete_marker(storage, bucket, key).map_or(*response, |marker| {
+            delete_marker_response(storage, bucket, req, req_id, &marker, false, false)
+        }),
     }
 }
 

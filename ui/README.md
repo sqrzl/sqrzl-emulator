@@ -20,17 +20,18 @@ The mock starts signed out. Log in with username `admin` and password
 messaging, with list pages intentionally capped at three rows. Creates,
 uploads, edits, delivery transitions, retries, and deletes remain visible after
 browser reloads because state lives in the Vite process. Restarting Vite resets
-all state to the same deterministic fixtures. Mock callbacks are recorded but
-never sent, and no provider APIs are called.
+all state to the same deterministic fixtures. Open the “Delivery notice” email
+in `demo@sqrzl.test` to exercise SES destinations and event history. Mock
+callbacks are recorded locally without sending requests to providers or receivers.
 
 Mock mode intercepts every `/admin/v1` request. Unknown API routes return a
 structured mock `404`; they are never forwarded to the Rust-server proxy.
 
-The Sqrzl admin UI is an Askr SPA for the storage administration API.
+The Sqrzl admin UI is an Askr SPA for storage, captured email, and text messaging.
 
-Keep it small: sign in, search buckets, create/delete buckets, browse
-folder-like blob keys, upload/delete blobs, view metadata, and download blob
-content.
+Search and manage buckets, browse folders, upload and download blobs, and
+inspect metadata. Open a mailbox or text conversation to read messages, review
+delivery status, and inspect attachments or callback history.
 
 ## Quick Start
 
@@ -38,7 +39,7 @@ content.
 npm ci
 npm run gen      # Generate src/adapters/api.g.ts from ../public/openapi.yml
 npm run type-check
-npm run lint
+npm run lint     # Askr rules and Vite+ pedantic checks, with warnings treated as failures
 npm run lint:fix
 npm run fmt
 npm run dev      # Start dev server at http://localhost:5173
@@ -76,21 +77,22 @@ as its HTTP transport. Keep `package.json` and `package-lock.json` in sync;
 
 | Package          | Declared version |
 | ---------------- | ---------------: |
-| `@askrjs/askr`   |          `0.7.0` |
-| `@askrjs/auth`   |          `0.7.0` |
-| `@askrjs/charts` |          `0.7.0` |
-| `@askrjs/lucide` |          `0.7.0` |
-| `@askrjs/themes` |          `0.7.0` |
-| `@askrjs/ui`     |          `0.7.0` |
-| `@askrjs/vite`   |          `0.7.0` |
+| `@askrjs/askr`   |          `0.9.0` |
+| `@askrjs/auth`   |          `0.9.0` |
+| `@askrjs/charts` |          `0.9.0` |
+| `@askrjs/lint`   |          `0.9.0` |
+| `@askrjs/lucide` |          `0.9.0` |
+| `@askrjs/themes` |          `0.9.0` |
+| `@askrjs/ui`     |          `0.9.0` |
+| `@askrjs/vite`   |          `0.9.0` |
 | `@fgrzl/fetch`   |         `^2.0.0` |
 | `@fgrzl/fetch-gen` |        `2.0.0` |
 | `@playwright/test` |       `1.66.1` |
 | `@types/node`    |       `^26.6.12` |
 | `jiti`           |         `^2.7.0` |
-| `jsdom`          |         `31.2.0` |
+| `jsdom`          |         `31.3.0` |
 | `typescript`     |         `^7.1.2` |
-| `vite-plus`      |         `1.11.1` |
+| `vite-plus`      |         `1.12.0` |
 
 ## Routes
 
@@ -99,7 +101,11 @@ as its HTTP transport. Keep `package.json` and `package-lock.json` in sync;
 - `/admin/buckets` for the bucket table
 - `/admin/buckets/{bucketName}` for a bucket root
 - `/admin/buckets/{bucketName}/{path}` for folder-like bucket paths
-- `/admin/buckets/{bucketName}/blob/{blobId}` for blob details
+- `/admin/blobs/{bucketName}/{blobId}` for blob details
+- `/admin/mailboxes` and `/admin/mailboxes/{mailboxName}` for mailboxes and their messages
+- `/admin/mail/{mailboxName}/{messageId}` for email details
+- `/admin/texts` and `/admin/texts/{peer}` for text conversations and their messages
+- `/admin/text/{peer}/{messageId}` for text message details
 
 ## UI Scope
 

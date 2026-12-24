@@ -52,7 +52,7 @@ test('open-mode storage journey survives dotted folder reloads', async ({
     .click();
   await expect(page.getByRole('alertdialog')).toBeVisible();
   await page
-    .getByRole('button', { name: /^Delete bucket and 1 blob$/ })
+    .getByRole('button', { name: /^Delete bucket and 1 blob$/u })
     .click();
   await expect(
     page.getByRole('link', { name: bucket, exact: true })
@@ -97,7 +97,20 @@ test('protected UI signs in and signs out through the real server', async ({
   await expect(
     page.getByRole('heading', { name: 'Sign in', exact: true })
   ).toBeVisible();
+  const card = await page
+    .locator('[data-sqrzl-slot="auth-centered"]')
+    .boundingBox();
+  expect(card!.x + card!.width / 2).toBeCloseTo(
+    page.viewportSize()!.width / 2,
+    0
+  );
   await page.getByLabel('Username', { exact: true }).fill('browser-admin');
+  const password = page.getByLabel('Password', { exact: true });
+  const position = await password.boundingBox();
+  await password.fill('wrong-password');
+  await password.press('Enter');
+  await expect(page.getByRole('alert')).toBeVisible();
+  expect((await password.boundingBox())!.y).toBeCloseTo(position!.y, 0);
   await page
     .getByLabel('Password', { exact: true })
     .fill('browser-test-secret');
@@ -134,9 +147,9 @@ test('SES admin configures a destination, simulates delivery and retains history
     res.writeHead(200);
     res.end('accepted');
   });
-  await new Promise<void>((resolve) =>
-    receiver.listen(0, '127.0.0.1', resolve)
-  );
+  await new Promise<void>((resolve) => {
+    receiver.listen(0, '127.0.0.1', resolve);
+  });
   try {
     const port = (receiver.address() as AddressInfo).port;
     const mailbox = `ses-browser-${randomUUID()}@example.com`;
@@ -176,14 +189,17 @@ test('SES admin configures a destination, simulates delivery and retains history
     await expect(
       panel.getByText('Event recorded.', { exact: true })
     ).toBeVisible();
-    await expect(panel.getByText(/Callback: succeeded/)).toBeVisible();
+    await expect(panel.getByText(/Callback: succeeded/u)).toBeVisible();
+    await expect(page.getByText('delivered', { exact: true })).toBeVisible();
     expect(callbacks).toHaveLength(1);
     expect(JSON.parse(callbacks[0]).Type).toBe('Notification');
-    await panel.getByText('Event payload', {exact:true}).click();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+    await panel.getByText('Event payload', { exact: true }).click();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth)
+    ).toBeLessThanOrEqual(page.viewportSize()!.width);
     await page.reload();
     await page.getByText('SES event UI', { exact: true }).click();
-    await expect(panel.getByText(/Callback: succeeded/)).toBeVisible();
+    await expect(panel.getByText(/Callback: succeeded/u)).toBeVisible();
     expect(callbacks).toHaveLength(1);
     await panel
       .getByRole('button', { name: 'Remove destination', exact: true })
@@ -195,10 +211,10 @@ test('SES admin configures a destination, simulates delivery and retains history
     await expect(
       panel.getByText('No event destination configured.', { exact: true })
     ).toBeVisible();
-    await expect(panel.getByText(/Callback: succeeded/)).toBeVisible();
+    await expect(panel.getByText(/Callback: succeeded/u)).toBeVisible();
   } finally {
-    await new Promise<void>((resolve, reject) =>
-      receiver.close((error) => (error ? reject(error) : resolve()))
-    );
+    await new Promise<void>((resolve, reject) => {
+      receiver.close((error) => (error ? reject(error) : resolve()));
+    });
   }
 });

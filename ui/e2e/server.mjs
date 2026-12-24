@@ -1,17 +1,16 @@
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 
-const ui = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ui = resolve(import.meta.dirname, '..');
 const authenticated = process.argv[2] === 'authenticated';
 const root = await mkdtemp(resolve(tmpdir(), 'sqrzl-browser-'));
 await symlink(resolve(ui, 'dist'), resolve(root, 'static'), 'dir');
 const environment = Object.fromEntries(
   Object.entries(process.env).filter(
     ([name]) =>
-      !/^(SQRZL_|AZURE_|GCS_|OCI_|TWILIO_|SENDGRID_|ACS_|SES_)/.test(name)
+      !/^(SQRZL_|AZURE_|GCS_|OCI_|TWILIO_|SENDGRID_|ACS_|SES_)/u.test(name)
   )
 );
 Object.assign(environment, {

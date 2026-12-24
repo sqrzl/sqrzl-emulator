@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { cleanupApp, createSPA } from '@askrjs/askr/boot';
 import { createQuery } from '@askrjs/askr/data';
 import { createRouteRegistry, route } from '@askrjs/askr/router';
@@ -10,7 +11,7 @@ declare global {
 function Child() {
   const q = createQuery<string>({
     key: 'probe',
-    fetch: async () => globalThis.__probeValue ?? 'none',
+    fetch: () => Promise.resolve(globalThis.__probeValue ?? 'none'),
   });
   return <p>{q.loading ? 'loading' : q.data}</p>;
 }
@@ -29,15 +30,15 @@ async function mount(root: HTMLDivElement): Promise<void> {
 }
 
 async function flush() {
-  await new Promise((r) => setTimeout(r, 0));
-  await new Promise((r) => setTimeout(r, 0));
+  await delay(0);
+  await delay(0);
 }
 
 describe('probe', () => {
   it('first mount sees A', async () => {
     (globalThis as any).__probeValue = 'A';
     const root = document.createElement('div');
-    document.body.appendChild(root);
+    document.body.append(root);
     await mount(root);
     await flush();
     expect(root.textContent).toBe('A');
@@ -48,7 +49,7 @@ describe('probe', () => {
   it('second mount sees B (cache evicted)', async () => {
     (globalThis as any).__probeValue = 'B';
     const root = document.createElement('div');
-    document.body.appendChild(root);
+    document.body.append(root);
     await mount(root);
     await flush();
     expect(root.textContent).toBe('B');

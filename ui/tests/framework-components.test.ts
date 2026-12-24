@@ -28,11 +28,11 @@ describe('Askr component boundaries', () => {
     for (const file of sourceFiles(sourceRoot)) {
       const source = readFileSync(file, 'utf8');
 
-      expect(source, file).not.toMatch(/from ['"]@askrjs\/ui(?:\/[^'"]*)?['"]/);
+      expect(source, file).not.toMatch(/from ['"]@askrjs\/ui(?:\/[^'"]*)?['"]/u);
 
       for (const component of legacyLayoutComponents) {
         expect(source, `${file} imports legacy ${component}`).not.toMatch(
-          new RegExp(`\\b${component}\\b`)
+          new RegExp(`\\b${component}\\b`, 'u')
         );
       }
     }
@@ -41,34 +41,34 @@ describe('Askr component boundaries', () => {
   it('keeps pages, features, and components flowing in one direction', () => {
     for (const file of sourceFiles(sourceRoot)) {
       const source = readFileSync(file, 'utf8');
-      const normalizedFile = file.replace(/\\/g, '/');
+      const normalizedFile = file.replaceAll('\\', '/');
 
       expect(
         source,
         `${file} uses a deep parent-relative cross-layer import`
-      ).not.toMatch(/from ['"](?:\.\.\/){2,}/);
+      ).not.toMatch(/from ['"](?:\.\.\/){2,}/u);
 
       if (normalizedFile.includes('/src/components/')) {
         expect(source, `${file} reaches above the component layer`).not.toMatch(
-          /from ['"]@\/(?:adapters|features|pages|shared)(?:\/|['"])/
+          /from ['"]@\/(?:adapters|features|pages|shared)(?:\/|['"])/u
         );
       }
 
       if (normalizedFile.includes('/src/pages/')) {
         expect(source, `${file} bypasses the feature layer`).not.toMatch(
-          /from ['"]@\/components(?:\/|['"])/
+          /from ['"]@\/components(?:\/|['"])/u
         );
       }
 
       if (normalizedFile.includes('/src/features/')) {
         expect(source, `${file} depends on a page`).not.toMatch(
-          /from ['"]@\/pages(?:\/|['"])/
+          /from ['"]@\/pages(?:\/|['"])/u
         );
       }
 
       if (normalizedFile.includes('/src/shared/')) {
         expect(source, `${file} depends on another source layer`).not.toMatch(
-          /from ['"](?:@\/|\.\.\/)/
+          /from ['"](?:@\/|\.\.\/)/u
         );
       }
     }

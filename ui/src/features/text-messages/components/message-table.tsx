@@ -1,9 +1,7 @@
-import { state } from '@askrjs/askr';
+import { selector, state } from '@askrjs/askr';
 import { For, Show } from '@askrjs/askr/control';
 import { createMutation } from '@askrjs/askr/data';
-import { Link } from '@askrjs/askr/router';
-import { ChevronDownIcon, ChevronRightIcon, TrashIcon } from '@askrjs/lucide';
-import { Badge, Button, Block } from '@askrjs/themes/components';
+import { Badge } from '@askrjs/themes/components';
 import {
   Table,
   TableBody,
@@ -21,6 +19,11 @@ import { deleteTextMessage, listTextMessagePage } from '../messages.query';
 import { formatRelativeTime, formatTextProvider } from '@/shared/format';
 import { textMessagePath } from '@/shared/routes';
 import { statusTone } from '@/shared/status';
+import {
+  ActionsHeader,
+  DeleteCell,
+} from '@/components/collections/row-actions';
+import MessageLink from '@/components/collections/message-link';
 import DataTableSection from '@/components/collections/data-table-section';
 import Timestamp from '@/components/data-display/timestamp';
 import MessageDeleteDialog from './message-delete-dialog';
@@ -28,6 +31,12 @@ import MessageDetails from './message-details';
 
 export default function MessageTable({ peer }: { peer: string }) {
   const [expandedMessageId, setExpandedMessageId] = state<string | null>(null);
+  const expanded = selector(expandedMessageId);
+
+  function toggleMessage(id: string) {
+    setExpandedMessageId((current) => (current === id ? null : id));
+  }
+
   const key = textMessageListKey(peer);
   const list = createCursorList<TextMessage>(
     key,
@@ -49,17 +58,12 @@ export default function MessageTable({ peer }: { peer: string }) {
     removeError: 'Text message could not be deleted.',
   });
   const items = list.items();
-  const hasItems = items.length > 0;
   return (
     <>
       <DataTableSection
         searchInputId="text-message-search"
         searchLabel="Search messages"
-        searchValue={list.search()}
-        onSearch={list.setSearch}
-        loading={list.pending() && !hasItems}
-        errored={Boolean(list.error()) && !hasItems}
-        empty={!hasItems}
+        list={list}
         emptyTitle={
           list.search()
             ? 'No messages match this search'
@@ -71,73 +75,45 @@ export default function MessageTable({ peer }: { peer: string }) {
             : 'Simulate an inbound text or send through a provider API.'
         }
         errorTitle="Text messages could not load"
-        errorDescription="Retry the admin API call to see this conversation."
-        onRetry={() => list.refresh()}
-        hasNext={list.hasNext()}
-        hasPrevious={list.hasPrevious()}
-        onNext={() => list.next()}
-        onPrevious={() => list.previous()}
       >
-        <Table>
-          <TableHead>
+        <Table role="table">
+          <TableHead role="rowgroup">
             <TableRow>
-              <TableHeaderCell>Time</TableHeaderCell>
-              <TableHeaderCell>Direction</TableHeaderCell>
               <TableHeaderCell>Body</TableHeaderCell>
+              <TableHeaderCell>Direction</TableHeaderCell>
+              <TableHeaderCell>Time</TableHeaderCell>
               <TableHeaderCell>Provider</TableHeaderCell>
               <TableHeaderCell>Channel</TableHeaderCell>
               <TableHeaderCell>Status</TableHeaderCell>
-              <TableHeaderCell>
-                <Block direction="row" justify="end">
-                  Actions
-                </Block>
-              </TableHeaderCell>
+              <ActionsHeader />
             </TableRow>
           </TableHead>
-          <TableBody>
+          <TableBody role="rowgroup">
             <For each={items} by={(item) => item.message_id}>
               {(item) => (
                 <>
-                  <TableRow key={item.message_id}>
-                    <TableCell>
-                      <Block direction="row" align="center" gap="xs">
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`${expandedMessageId() === item.message_id ? 'Collapse' : 'Expand'} text message ${item.message_id}`}
-                          aria-expanded={
-                            expandedMessageId() === item.message_id
-                          }
-                          aria-controls={`text-message-inline-${item.message_id}`}
-                          onPress={() =>
-                            setExpandedMessageId(
-                              expandedMessageId() === item.message_id
-                                ? null
-                                : item.message_id
-                            )
-                          }
-                        >
-                          {expandedMessageId() === item.message_id ? (
-                            <ChevronDownIcon aria-hidden="true" />
-                          ) : (
-                            <ChevronRightIcon aria-hidden="true" />
-                          )}
-                        </Button>
-                        <Timestamp
-                          value={item.created_at}
-                          relative={formatRelativeTime(item.created_at)}
-                        />
-                      </Block>
-                    </TableCell>
+                  <TableRow
+                    aria-expanded={expanded(item.message_id)}
+                    key={item.message_id}
+                  >
+                    <MessageLink
+                      href={textMessagePath(peer, item.message_id)}
+                      label={item.body || '(no body)'}
+                      description={`text message ${item.message_id}`}
+                      expanded={expanded(item.message_id)}
+                      onToggle={() => toggleMessage(item.message_id)}
+                      detailsId={`text-message-inline-${item.message_id}`}
+                    />
                     <TableCell>
                       {item.direction === 'inbound'
                         ? 'Inbound ←'
                         : 'Outbound →'}
                     </TableCell>
                     <TableCell>
-                      <Link href={textMessagePath(peer, item.message_id)}>
-                        {item.body || '(no body)'}
-                      </Link>
+                      <Timestamp
+                        value={item.created_at}
+                        relative={formatRelativeTime(item.created_at)}
+                      />
                     </TableCell>
                     <TableCell>
                       <Badge variant="secondary">
@@ -154,22 +130,17 @@ export default function MessageTable({ peer }: { peer: string }) {
                         {item.delivery_state}
                       </Badge>
                     </TableCell>
-                    <TableCell>
-                      <Block direction="row" justify="end">
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Delete text message ${item.message_id}`}
-                          onPress={() => remover.open({ id: item.message_id })}
-                        >
-                          <TrashIcon aria-hidden="true" />
-                        </Button>
-                      </Block>
-                    </TableCell>
+                    <DeleteCell
+                      label={`Delete text message ${item.message_id}`}
+                      onDelete={() => remover.open({ id: item.message_id })}
+                    />
                   </TableRow>
-                  <Show when={expandedMessageId() === item.message_id}>
+                  <Show when={expanded(item.message_id)}>
                     <TableRow key={`${item.message_id}-details`}>
-                      <TableCell colSpan={7}>
+                      <TableCell
+                        data-sqrzl-slot="collection-details"
+                        colSpan={7}
+                      >
                         <div
                           id={`text-message-inline-${item.message_id}`}
                           data-sqrzl-slot="inline-message-details"

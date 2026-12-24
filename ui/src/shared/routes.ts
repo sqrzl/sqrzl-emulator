@@ -181,7 +181,7 @@ export function bucketFolderPath(
   bucketName: string,
   pathPrefix: string
 ): string {
-  const normalized = pathPrefix.trim().replace(/^\/+|\/+$/g, '');
+  const normalized = pathPrefix.trim().replaceAll(/^\/+|\/+$/gu, '');
   if (!normalized) {
     return bucketPath(bucketName);
   }

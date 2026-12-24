@@ -1,3 +1,5 @@
+import { mockFetch } from './mock-fetch';
+import { setTimeout as delay } from 'node:timers/promises';
 import { cleanupApp, createSPA } from '@askrjs/askr/boot';
 import { describe, expect, it } from 'vite-plus/test';
 import {
@@ -35,11 +37,11 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 async function flush(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await delay(0);
+  await delay(0);
 }
 
-async function resolvePathname(pathname: string) {
+function resolvePathname(pathname: string) {
   const authContext: AuthContext = {
     authenticated: true,
     principal: {
@@ -72,14 +74,14 @@ async function mount(
     route(path, component);
   });
 
-  document.body.appendChild(root);
+  document.body.append(root);
   window.history.pushState(null, '', path);
   await createSPA({ root, registry });
   return root;
 }
 
 function normalizeWildcardParam(value: string | undefined): string | undefined {
-  const stripped = value?.replace(/^\/+/, '');
+  const stripped = value?.replace(/^\/+/u, '');
   if (!stripped) {
     return stripped;
   }
@@ -97,7 +99,7 @@ describe('shared route helpers', () => {
     const nestedBlobId = blobIdFromBlobKey(blobKey);
 
     expect(nestedBlobId).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
     );
     expect(nestedBlobId).toBe(blobIdFromBlobKey('dir1/dir2/blobkey.png'));
     expect(nestedBlobId).not.toBe(blobIdFromBlobKey('blobkey.png'));
@@ -154,11 +156,7 @@ describe('shared route helpers', () => {
       (_, index) => `dir${index}`
     ).join('/');
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === 'string' || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, 'http://localhost');
 
       if (
@@ -195,7 +193,7 @@ describe('shared route helpers', () => {
       throw new Error(
         `Unexpected request: ${request.method} ${url.pathname}${url.search}`
       );
-    };
+    });
 
     try {
       const resolved = await resolvePathname(
@@ -215,11 +213,7 @@ describe('shared route helpers', () => {
   it('pushes blob search keystrokes through the routed bucket page', async () => {
     const searchRequests: string[] = [];
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === 'string' || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, 'http://localhost');
       const search = url.searchParams.get('search');
 
@@ -263,7 +257,7 @@ describe('shared route helpers', () => {
       throw new Error(
         `Unexpected request: ${request.method} ${url.pathname}${url.search}`
       );
-    };
+    });
 
     const originalUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     let mounted: HTMLDivElement | undefined;
@@ -314,11 +308,7 @@ describe('shared route helpers', () => {
   it('keeps folder browsing working for keys that begin with blob', async () => {
     const folderPrefix = 'blob/notes';
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === 'string' || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, 'http://localhost');
 
       if (
@@ -354,7 +344,7 @@ describe('shared route helpers', () => {
       throw new Error(
         `Unexpected request: ${request.method} ${url.pathname}${url.search}`
       );
-    };
+    });
 
     try {
       const resolved = await resolvePathname(

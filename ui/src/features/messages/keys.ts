@@ -1,3 +1,5 @@
+export const allMailboxMessagesKey = 'mailbox-messages';
+
 export function mailboxMessagesListKey(mailbox: string): string {
-  return `mailbox-messages:${mailbox}`;
+  return `${allMailboxMessagesKey}:${mailbox}`;
 }
