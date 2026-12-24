@@ -72,6 +72,10 @@ export function createDeleteTarget<Id extends Record<string, unknown>>(config: {
     if (!current || current.deleting || current.pendingCount) {
       return;
     }
+    if (config.precount && current.count === null) {
+      open(current);
+      return;
+    }
 
     setTarget(() => ({ ...current, deleting: true, error: '' }));
 

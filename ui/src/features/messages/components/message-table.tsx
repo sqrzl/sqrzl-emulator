@@ -1,8 +1,6 @@
-import { state } from '@askrjs/askr';
+import { selector, state } from '@askrjs/askr';
 import { For, Show } from '@askrjs/askr/control';
-import { Link } from '@askrjs/askr/router';
-import { ChevronDownIcon, ChevronRightIcon, TrashIcon } from '@askrjs/lucide';
-import { Badge, Button, Block } from '@askrjs/themes/components';
+import { Badge } from '@askrjs/themes/components';
 import {
   Table,
   TableBody,
@@ -15,28 +13,32 @@ import { createMutation } from '@askrjs/askr/data';
 import { MessageSummary } from '@/adapters/api.g';
 import { createCursorList } from '@/shared/cursor-list';
 import { createDeleteTarget } from '@/shared/delete-target';
+import { mailboxListKey } from '@/features/mailboxes';
 import { mailboxMessagesListKey } from '../keys';
 import { deleteMessage, listMessagePage } from '../messages.query';
 import { formatRelativeTime } from '@/shared/format';
 import { mailMessagePath } from '@/shared/routes';
 import { statusTone } from '@/shared/status';
+import {
+  ActionsHeader,
+  DeleteCell,
+} from '@/components/collections/row-actions';
+import MessageLink from '@/components/collections/message-link';
 import DataTableSection from '@/components/collections/data-table-section';
 import Timestamp from '@/components/data-display/timestamp';
 import MessageDeleteDialog from './message-delete-dialog';
 import MessageDetails from './message-details';
 
-type MailAddressList = Array<{ email: string; name?: string | null }>;
-
-function formatAddress(address: MailAddressList[number]): string {
-  return address.name ? `${address.name} <${address.email}>` : address.email;
-}
-
-function formatAddressList(addresses: MailAddressList): string {
-  return addresses.map(formatAddress).join(', ') || 'Unknown';
-}
+import { formatAddressList } from '../format';
 
 export default function MessageTable({ mailboxName }: { mailboxName: string }) {
   const [expandedMessageId, setExpandedMessageId] = state<string | null>(null);
+  const expanded = selector(expandedMessageId);
+
+  function toggleMessage(id: string) {
+    setExpandedMessageId((current) => (current === id ? null : id));
+  }
+
   const list = createCursorList<MessageSummary>(
     mailboxMessagesListKey(mailboxName),
     'search',
@@ -56,7 +58,7 @@ export default function MessageTable({ mailboxName }: { mailboxName: string }) {
         messageId: target.messageId,
         signal,
       }),
-    affects: () => [mailboxMessagesListKey(mailboxName)],
+    affects: () => [mailboxMessagesListKey(mailboxName), mailboxListKey],
     afterSuccess: 'invalidate',
   });
 
@@ -69,7 +71,6 @@ export default function MessageTable({ mailboxName }: { mailboxName: string }) {
   });
 
   const messages = list.items();
-  const hasMessages = messages.length > 0;
   const hasSearch = list.search().length > 0;
 
   return (
@@ -77,11 +78,7 @@ export default function MessageTable({ mailboxName }: { mailboxName: string }) {
       <DataTableSection
         searchInputId="mail-message-search"
         searchLabel="Search messages"
-        searchValue={list.search()}
-        onSearch={list.setSearch}
-        loading={list.pending() && !hasMessages}
-        errored={Boolean(list.error()) && !hasMessages}
-        empty={!hasMessages}
+        list={list}
         emptyTitle={hasSearch ? 'No messages match this search' : 'No messages'}
         emptyDescription={
           hasSearch
@@ -89,100 +86,69 @@ export default function MessageTable({ mailboxName }: { mailboxName: string }) {
             : 'No captured messages yet for this mailbox.'
         }
         errorTitle="Messages could not load"
-        errorDescription="Retry the admin API call to see mailbox messages."
-        onRetry={() => list.refresh()}
-        hasNext={list.hasNext()}
-        hasPrevious={list.hasPrevious()}
-        onNext={() => list.next()}
-        onPrevious={() => list.previous()}
       >
-        <Table>
-          <TableHead>
+        <Table role="table">
+          <TableHead role="rowgroup">
             <TableRow>
-              <TableHeaderCell>Received</TableHeaderCell>
+              <TableHeaderCell>Subject</TableHeaderCell>
               <TableHeaderCell>From</TableHeaderCell>
               <TableHeaderCell>To</TableHeaderCell>
-              <TableHeaderCell>Subject</TableHeaderCell>
+              <TableHeaderCell>Received</TableHeaderCell>
               <TableHeaderCell>State</TableHeaderCell>
-              <TableHeaderCell>
-                <Block direction="row" justify="end">
-                  Actions
-                </Block>
-              </TableHeaderCell>
+              <ActionsHeader />
             </TableRow>
           </TableHead>
-          <TableBody>
+          <TableBody role="rowgroup">
             <For each={messages} by={(message) => message.message_id}>
               {(message) => (
                 <>
-                  <TableRow key={message.message_id}>
-                    <TableCell>
-                      <Block direction="row" align="center" gap="xs">
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`${expandedMessageId() === message.message_id ? 'Collapse' : 'Expand'} message ${message.message_id}`}
-                          aria-expanded={
-                            expandedMessageId() === message.message_id
-                          }
-                          aria-controls={`mail-message-inline-${message.message_id}`}
-                          onPress={() =>
-                            setExpandedMessageId(
-                              expandedMessageId() === message.message_id
-                                ? null
-                                : message.message_id
-                            )
-                          }
-                        >
-                          {expandedMessageId() === message.message_id ? (
-                            <ChevronDownIcon aria-hidden="true" />
-                          ) : (
-                            <ChevronRightIcon aria-hidden="true" />
-                          )}
-                        </Button>
-                        <Timestamp
-                          value={message.received_at}
-                          relative={formatRelativeTime(message.received_at)}
-                        />
-                      </Block>
+                  <TableRow
+                    aria-expanded={expanded(message.message_id)}
+                    key={message.message_id}
+                  >
+                    <MessageLink
+                      href={mailMessagePath(mailboxName, message.message_id)}
+                      label={message.subject || '(no subject)'}
+                      description={`message ${message.message_id}`}
+                      expanded={expanded(message.message_id)}
+                      onToggle={() => toggleMessage(message.message_id)}
+                      detailsId={`mail-message-inline-${message.message_id}`}
+                    />
+                    <TableCell data-sqrzl-slot="collection-preview">
+                      <span data-sqrzl-slot="compact-label">From </span>
+                      {formatAddressList([message.from])}
                     </TableCell>
-                    <TableCell>{formatAddressList([message.from])}</TableCell>
-                    <TableCell>
-                      {formatAddressList(message.to ? message.to : [])}
+                    <TableCell data-sqrzl-slot="collection-preview">
+                      <span data-sqrzl-slot="compact-label">To </span>
+                      {formatAddressList(message.to ?? [])}
                     </TableCell>
                     <TableCell>
-                      <Link
-                        href={mailMessagePath(mailboxName, message.message_id)}
-                      >
-                        {message.subject}
-                      </Link>
+                      <Timestamp
+                        value={message.received_at}
+                        relative={formatRelativeTime(message.received_at)}
+                      />
                     </TableCell>
                     <TableCell>
                       <Badge variant={statusTone(message.delivery_state)}>
                         {message.delivery_state}
                       </Badge>
                     </TableCell>
-                    <TableCell>
-                      <Block direction="row" justify="end" align="center">
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Delete message ${message.message_id}`}
-                          onPress={() =>
-                            remover.open({
-                              mailbox: mailboxName,
-                              messageId: message.message_id,
-                            })
-                          }
-                        >
-                          <TrashIcon aria-hidden="true" />
-                        </Button>
-                      </Block>
-                    </TableCell>
+                    <DeleteCell
+                      label={`Delete message ${message.message_id}`}
+                      onDelete={() =>
+                        remover.open({
+                          mailbox: mailboxName,
+                          messageId: message.message_id,
+                        })
+                      }
+                    />
                   </TableRow>
-                  <Show when={expandedMessageId() === message.message_id}>
+                  <Show when={expanded(message.message_id)}>
                     <TableRow key={`${message.message_id}-details`}>
-                      <TableCell colSpan={6}>
+                      <TableCell
+                        data-sqrzl-slot="collection-details"
+                        colSpan={6}
+                      >
                         <div
                           id={`mail-message-inline-${message.message_id}`}
                           data-sqrzl-slot="inline-message-details"

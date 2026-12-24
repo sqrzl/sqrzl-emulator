@@ -1,3 +1,6 @@
+import { mockFetch } from "./mock-fetch";
+import { setTimeout as delay } from 'node:timers/promises';
+import { File } from "node:buffer";
 import { cleanupApp, createSPA } from "@askrjs/askr/boot";
 import { describe, expect, it } from "vite-plus/test";
 import { createRouteRegistry, route } from "@askrjs/askr/router";
@@ -19,8 +22,8 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 async function flush(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await delay(0);
+  await delay(0);
 }
 
 async function mount(
@@ -32,7 +35,7 @@ async function mount(
     route(routePath, component);
   });
   const root = document.createElement("div");
-  document.body.appendChild(root);
+  document.body.append(root);
 
   window.history.pushState(null, "", initialPath);
   await createSPA({ root, registry: rootRegistry });
@@ -94,23 +97,19 @@ function storageDialogFormSequence(): string[] {
   );
 }
 
-describe("simplified page flows", () => {
+describe("mail and authentication", () => {
   it("renders an already-decoded mailbox route parameter containing percent", async () => {
     let requestedPath = "";
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       requestedPath = new URL(request.url, "http://localhost").pathname;
       return jsonResponse({ items: [], next: null });
-    };
+    });
     const mailboxName = "team%ops@example.com";
     const root = await mount(() => <MailboxPage mailboxName={mailboxName} />);
 
     try {
       await flush();
-      expect(root.textContent).toContain(`Mailbox ${mailboxName}`);
+      expect(root.querySelector("h1")?.textContent).toBe(mailboxName);
       expect(requestedPath).toBe(
         "/admin/v1/mailboxes/team%25ops%40example.com/messages",
       );
@@ -146,11 +145,7 @@ describe("simplified page flows", () => {
   });
 
   it("expands mailbox message details beneath the selected row", async () => {
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const path = new URL(request.url, "http://localhost").pathname;
       if (path.endsWith("/messages")) {
         return jsonResponse({
@@ -183,7 +178,7 @@ describe("simplified page flows", () => {
         body_html: null,
         attachments: [],
       });
-    };
+    });
     const root = await mount(() => (
       <MailboxPage mailboxName="demo@example.test" />
     ));
@@ -210,11 +205,7 @@ describe("simplified page flows", () => {
   });
 
   it("shows SES configuration set and email tags in message details", async () => {
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const path = new URL(request.url, "http://localhost").pathname;
       if (path.endsWith("/ses-events")) return jsonResponse({ items: [], next: null });
       if (path.includes("/ses-event-destinations/")) {
@@ -253,7 +244,7 @@ describe("simplified page flows", () => {
         configuration_set_name: "events",
         email_tags: [{ name: "tenant", value: "tenant-a" }],
       });
-    };
+    });
     const root = await mount(() => (
       <MailboxPage mailboxName="demo@example.test" />
     ));
@@ -277,11 +268,7 @@ describe("simplified page flows", () => {
   });
 
   it("renders login and shows auth errors after submit", async () => {
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, "http://localhost");
 
       if (url.pathname === "/admin/v1/auth/login") {
@@ -292,7 +279,7 @@ describe("simplified page flows", () => {
       }
 
       throw new Error(`Unexpected request: ${request.method} ${url.pathname}`);
-    };
+    });
 
     const root = await mount(() => <LoginPage />);
 
@@ -324,14 +311,13 @@ describe("simplified page flows", () => {
     }
   });
 
+});
+
+describe("buckets", () => {
   it("renders buckets and creates a bucket from the home dialog", async () => {
     let created = false;
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, "http://localhost");
 
       if (url.pathname === "/admin/v1/buckets" && request.method === "GET") {
@@ -369,7 +355,7 @@ describe("simplified page flows", () => {
       }
 
       throw new Error(`Unexpected request: ${request.method} ${url.pathname}`);
-    };
+    });
 
     const root = await mount(() => <Home />);
 
@@ -449,11 +435,7 @@ describe("simplified page flows", () => {
       },
     ];
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, "http://localhost");
       const next = url.searchParams.get("next");
       const search = url.searchParams.get("search");
@@ -542,7 +524,7 @@ describe("simplified page flows", () => {
       throw new Error(
         `Unexpected request: ${request.method} ${url.pathname}${url.search}`,
       );
-    };
+    });
 
     const root = await mount(() => <Home />);
 
@@ -562,7 +544,7 @@ describe("simplified page flows", () => {
       await flush();
       await flush();
       expect(document.body.textContent).toContain(
-        "You are going to delete 2 blobs from alpha.",
+        "Delete alpha and 2 blobs?",
       );
       expect(storageDialogTitleText()).toBe("Delete bucket");
       expect(storageDialogFooterButtonLabels()).toEqual([
@@ -594,14 +576,13 @@ describe("simplified page flows", () => {
     }
   });
 
+});
+
+describe("blob browsing and upload", () => {
   it("renders blobs and uploads a blob from the bucket dialog", async () => {
     let uploaded = false;
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, "http://localhost");
 
       if (
@@ -647,7 +628,7 @@ describe("simplified page flows", () => {
       }
 
       throw new Error(`Unexpected request: ${request.method} ${url.pathname}`);
-    };
+    });
 
     const root = await mount(() => <BucketPage bucketName="alpha" />);
 
@@ -703,7 +684,7 @@ describe("simplified page flows", () => {
       await flush();
       await flush();
       expect(uploaded).toBe(true);
-      expect(document.body.textContent).toContain("Blobs");
+      expect(root.querySelector('a[href^="/admin/blobs/"]')?.textContent).toBe("docs/readme.txt");
     } finally {
       cleanupApp(root);
       root.remove();
@@ -712,11 +693,7 @@ describe("simplified page flows", () => {
   });
 
   it("renders slash-delimited blob keys as folders and current path blobs", async () => {
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, "http://localhost");
 
       if (
@@ -775,7 +752,7 @@ describe("simplified page flows", () => {
       }
 
       throw new Error(`Unexpected request: ${request.method} ${url.pathname}`);
-    };
+    });
 
     const root = await mount(() => <BucketPage bucketName="foldered" />);
 
@@ -832,11 +809,7 @@ describe("simplified page flows", () => {
   it("uploads new blobs into the current bucket path by default", async () => {
     let uploadedKey = "";
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, "http://localhost");
 
       if (
@@ -868,7 +841,7 @@ describe("simplified page flows", () => {
       }
 
       throw new Error(`Unexpected request: ${request.method} ${url.pathname}`);
-    };
+    });
 
     const root = await mount(() => (
       <BucketPage bucketName="nested" pathPrefix="docs" />
@@ -911,14 +884,13 @@ describe("simplified page flows", () => {
     }
   });
 
+});
+
+describe("blob search and details", () => {
   it("renders blob search, pagination controls, richer sizes, and delete", async () => {
     let deleted = false;
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, "http://localhost");
       const next = url.searchParams.get("next");
       const search = url.searchParams.get("search");
@@ -987,7 +959,7 @@ describe("simplified page flows", () => {
       throw new Error(
         `Unexpected request: ${request.method} ${url.pathname}${url.search}`,
       );
-    };
+    });
 
     const root = await mount(() => <BucketPage bucketName="alpha" />);
 
@@ -1036,11 +1008,7 @@ describe("simplified page flows", () => {
     const objectListRequests: string[] = [];
 
     window.history.pushState(null, "", "/admin/buckets/alpha");
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, "http://localhost");
       const search = url.searchParams.get("search");
 
@@ -1080,7 +1048,7 @@ describe("simplified page flows", () => {
       throw new Error(
         `Unexpected request: ${request.method} ${url.pathname}${url.search}`,
       );
-    };
+    });
 
     const root = await mount(() => <BucketPage bucketName="alpha" />);
 
@@ -1116,11 +1084,7 @@ describe("simplified page flows", () => {
   it("renders blob metadata", async () => {
     const objectListRequests: string[] = [];
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, "http://localhost");
 
       if (
@@ -1160,7 +1124,7 @@ describe("simplified page flows", () => {
       }
 
       throw new Error(`Unexpected request: ${request.method} ${url.pathname}`);
-    };
+    });
 
     const root = await mount(() => (
       <BlobPage
@@ -1186,12 +1150,9 @@ describe("simplified page flows", () => {
     const blobKey = "docs/readme.txt";
     const blobId = blobIdFromBlobKey(blobKey);
     let objectsListed = false;
+    let metadataRequests = 0;
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, "http://localhost");
 
       if (
@@ -1208,6 +1169,7 @@ describe("simplified page flows", () => {
         url.pathname === "/admin/v1/buckets/alpha/objects/docs%2Freadme.txt" &&
         request.method === "GET"
       ) {
+        metadataRequests += 1;
         return jsonResponse({
           key: blobKey,
           size: 5,
@@ -1221,7 +1183,7 @@ describe("simplified page flows", () => {
       }
 
       throw new Error(`Unexpected request: ${request.method} ${url.pathname}`);
-    };
+    });
 
     const originalUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
     const root = await mount(
@@ -1233,6 +1195,7 @@ describe("simplified page flows", () => {
     try {
       await flush();
       expect(objectsListed).toBe(false);
+      expect(metadataRequests).toBe(1);
       expect(root.textContent).toContain("docs/readme.txt");
       expect(root.textContent).toContain("owner");
     } finally {
@@ -1254,15 +1217,11 @@ describe("simplified page flows", () => {
       createdUrls.push("blob:download");
       return "blob:download";
     }) as typeof URL.createObjectURL;
-    URL.revokeObjectURL = (() => undefined) as typeof URL.revokeObjectURL;
+    URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
     HTMLAnchorElement.prototype.click = (() =>
-      undefined) as typeof HTMLAnchorElement.prototype.click;
+      {}) as typeof HTMLAnchorElement.prototype.click;
 
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === "string" || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const url = new URL(request.url, "http://localhost");
 
       if (
@@ -1312,7 +1271,7 @@ describe("simplified page flows", () => {
       }
 
       throw new Error(`Unexpected request: ${request.method} ${url.pathname}`);
-    };
+    });
 
     const root = await mount(() => (
       <BlobPage

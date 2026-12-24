@@ -15,8 +15,8 @@ export default function TextMessagePage({
     <Page>
       <PageHeader
         data-sqrzl-slot="storage-page-header"
-        title={`Text ${messageId}`}
-        description="Inspect provider metadata, media, delivery state, and callback attempt history."
+        title="Text message"
+        description={peer}
         actions={
           <Button variant="secondary" asChild>
             <Link href={textConversationPath(peer)}>

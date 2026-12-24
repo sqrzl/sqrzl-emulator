@@ -1,8 +1,7 @@
 import { For } from '@askrjs/askr/control';
 import { createMutation } from '@askrjs/askr/data';
 import { Link } from '@askrjs/askr/router';
-import { TrashIcon } from '@askrjs/lucide';
-import { Badge, Button, Block } from '@askrjs/themes/components';
+import { Badge, Block } from '@askrjs/themes/components';
 import {
   Table,
   TableBody,
@@ -19,8 +18,16 @@ import {
   deleteTextConversation,
   listTextConversationPage,
 } from '../conversations.query';
-import { formatRelativeTime, formatTextProvider } from '@/shared/format';
+import {
+  formatCount,
+  formatRelativeTime,
+  formatTextProvider,
+} from '@/shared/format';
 import { textConversationPath } from '@/shared/routes';
+import {
+  ActionsHeader,
+  DeleteCell,
+} from '@/components/collections/row-actions';
 import DataTableSection from '@/components/collections/data-table-section';
 import Timestamp from '@/components/data-display/timestamp';
 import ConversationDeleteDialog from './conversation-delete-dialog';
@@ -46,18 +53,13 @@ export default function ConversationTable() {
     removeError: 'Conversation could not be deleted.',
   });
   const items = list.items();
-  const hasItems = items.length > 0;
 
   return (
     <>
       <DataTableSection
         searchInputId="text-conversation-search"
         searchLabel="Search text conversations"
-        searchValue={list.search()}
-        onSearch={list.setSearch}
-        loading={list.pending() && !hasItems}
-        errored={Boolean(list.error()) && !hasItems}
-        empty={!hasItems}
+        list={list}
         emptyTitle={
           list.search()
             ? 'No conversations match this search'
@@ -69,29 +71,19 @@ export default function ConversationTable() {
             : 'Send a provider message or simulate an inbound text to begin.'
         }
         errorTitle="Text conversations could not load"
-        errorDescription="Retry the admin API call to see text conversations."
-        onRetry={() => list.refresh()}
-        hasNext={list.hasNext()}
-        hasPrevious={list.hasPrevious()}
-        onNext={() => list.next()}
-        onPrevious={() => list.previous()}
       >
-        <Table>
-          <TableHead>
+        <Table role="table">
+          <TableHead role="rowgroup">
             <TableRow>
               <TableHeaderCell>Peer</TableHeaderCell>
               <TableHeaderCell>Provider</TableHeaderCell>
               <TableHeaderCell>Last message</TableHeaderCell>
               <TableHeaderCell>Updated</TableHeaderCell>
               <TableHeaderCell>Messages</TableHeaderCell>
-              <TableHeaderCell>
-                <Block direction="row" justify="end">
-                  Actions
-                </Block>
-              </TableHeaderCell>
+              <ActionsHeader />
             </TableRow>
           </TableHead>
-          <TableBody>
+          <TableBody role="rowgroup">
             <For each={items} by={(item) => item.peer}>
               {(item) => (
                 <TableRow key={item.peer}>
@@ -105,11 +97,15 @@ export default function ConversationTable() {
                       {formatTextProvider(item.provider)}
                     </Badge>
                   </TableCell>
-                  <TableCell>
-                    <span aria-label={item.last_direction}>
-                      {item.last_direction === 'inbound' ? '←' : '→'}
-                    </span>{' '}
-                    {item.last_message_body || 'No body'}
+                  <TableCell data-sqrzl-slot="collection-preview">
+                    <Block direction="row" gap="xs" align="start">
+                      <span aria-label={item.last_direction}>
+                        {item.last_direction === 'inbound' ? '←' : '→'}
+                      </span>{' '}
+                      <span data-sqrzl-slot="message-preview">
+                        {item.last_message_body || 'No body'}
+                      </span>
+                    </Block>
                   </TableCell>
                   <TableCell>
                     <Timestamp
@@ -117,19 +113,13 @@ export default function ConversationTable() {
                       relative={formatRelativeTime(item.last_message_at)}
                     />
                   </TableCell>
-                  <TableCell>{item.message_count}</TableCell>
                   <TableCell>
-                    <Block direction="row" justify="end">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Delete text conversation ${item.peer}`}
-                        onPress={() => remover.open({ id: item.peer })}
-                      >
-                        <TrashIcon aria-hidden="true" />
-                      </Button>
-                    </Block>
+                    {formatCount(item.message_count, 'message')}
                   </TableCell>
+                  <DeleteCell
+                    label={`Delete text conversation ${item.peer}`}
+                    onDelete={() => remover.open({ id: item.peer })}
+                  />
                 </TableRow>
               )}
             </For>

@@ -5,7 +5,10 @@ import type {
   TextMessage,
   TextMessageDetail,
 } from '@/adapters/api.g';
-import { unwrapProtectedResponse } from '@/features/auth';
+import {
+  unwrapProtectedDownload,
+  unwrapProtectedResponse,
+} from '@/features/auth';
 
 export async function listTextMessagePage({
   peer,
@@ -92,7 +95,7 @@ export async function downloadTextMedia({
   mediaId: string;
   signal?: AbortSignal;
 }): Promise<Blob> {
-  return unwrapProtectedResponse(
+  return unwrapProtectedDownload(
     await adminApi.getTextMessageMedia(peer, messageId, mediaId, { signal })
-  ) as Blob;
+  );
 }

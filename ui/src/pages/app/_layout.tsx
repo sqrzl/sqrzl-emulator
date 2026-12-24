@@ -1,9 +1,7 @@
-import { currentRoute, Link } from '@askrjs/askr/router';
+import { currentRoute } from '@askrjs/askr/router';
 import { LogOutIcon, MoonIcon, SunIcon } from '@askrjs/lucide';
 import {
-  Brand,
-  BrandLabel,
-  BrandMark,
+  Block,
   Container,
   Header,
   NavBrand,
@@ -12,7 +10,7 @@ import {
   Navbar,
 } from '@askrjs/themes/components';
 import { ThemeToggle } from '@askrjs/themes/theme';
-import sqrzlLogo from '@/assets/sqrzl-logo.png';
+import SqrzlBrand from '@/pages/brand';
 import { isDevAuthBypassed } from '@/features/auth';
 import {
   adminBucketsPath,
@@ -37,21 +35,7 @@ export default function AppLayout({ children }: { children?: unknown }) {
             data-sqrzl-slot="application-navbar"
           >
             <NavBrand>
-              <Brand asChild>
-                <Link href={adminBucketsPath()}>
-                  <BrandMark
-                    aria-hidden="true"
-                    data-sqrzl-slot="application-brand-mark"
-                  >
-                    <img
-                      data-sqrzl-slot="application-brand-logo"
-                      src={sqrzlLogo}
-                      alt=""
-                    />
-                  </BrandMark>
-                  <BrandLabel>Sqrzl</BrandLabel>
-                </Link>
-              </Brand>
+              <SqrzlBrand home />
             </NavBrand>
             <NavGroup>
               <NavLink href={adminBucketsPath()} active={section === 'buckets'}>
@@ -67,20 +51,27 @@ export default function AppLayout({ children }: { children?: unknown }) {
                 Texts
               </NavLink>
             </NavGroup>
-            <NavGroup align="end" data-sqrzl-slot="navbar-utilities">
-              <ThemeToggle
-                aria-label="Toggle theme"
-                variant="ghost"
-                size="icon"
-                darkIcon={<MoonIcon size={16} aria-hidden="true" />}
-                lightIcon={<SunIcon size={16} aria-hidden="true" />}
-              />
+            <NavGroup align="end">
+              <Block direction="row" align="center" gap="xs">
+                <ThemeToggle
+                  aria-label="Toggle theme"
+                  variant="ghost"
+                  size="icon"
+                  darkIcon={<MoonIcon size={16} aria-hidden="true" />}
+                  lightIcon={<SunIcon size={16} aria-hidden="true" />}
+                />
 
-              {showLogout ? (
-                <NavLink href={logoutPath()} match="exact" aria-label="Log out">
-                  <LogOutIcon size={16} aria-hidden="true" />
-                </NavLink>
-              ) : null}
+                {showLogout ? (
+                  <NavLink
+                    href={logoutPath()}
+                    match="exact"
+                    aria-label="Log out"
+                    title="Log out"
+                  >
+                    <LogOutIcon size={16} aria-hidden="true" />
+                  </NavLink>
+                ) : null}
+              </Block>
             </NavGroup>
           </Navbar>
         </Container>

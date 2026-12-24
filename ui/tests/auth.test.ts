@@ -1,3 +1,4 @@
+import { mockFetch } from './mock-fetch';
 import { describe, expect, it } from 'vite-plus/test';
 import {
   loginAdminSession,
@@ -18,11 +19,7 @@ function response(body: unknown, status = 200): Response {
 
 function installAuthMock(status = 200): string[] {
   const requests: string[] = [];
-  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const request =
-      typeof input === 'string' || input instanceof URL
-        ? new Request(input, init)
-        : input;
+  mockFetch((request) => {
     const url = new URL(request.url, 'http://localhost');
     requests.push(`${request.method} ${url.pathname}`);
 
@@ -36,7 +33,7 @@ function installAuthMock(status = 200): string[] {
     }
 
     return response({ success: true });
-  };
+  });
   return requests;
 }
 

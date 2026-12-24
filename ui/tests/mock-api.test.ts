@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test } from 'vite-plus/test';
 import { dispatchMockRequest } from '../dev/mock-api/dispatcher';
 import { createFixtureState } from '../dev/mock-api/fixtures';
 import type { MockRequest } from '../dev/mock-api/types';
@@ -157,6 +157,61 @@ describe('mock admin API', () => {
       api.call('GET', '/admin/v1/mailboxes/demo%40sqrzl.test/messages/smtp-1')
         .status
     ).toBe(404);
+  });
+
+  test('keeps SES history after removing a destination and deduplicates retries', () => {
+    const api = harness();
+    api.login();
+    const destination = '/admin/v1/ses-event-destinations/mock-events';
+    const history = '/admin/v1/ses-events?message_id=ses-3';
+    expect(api.call('GET', history).body).toEqual({ items: [], next: null });
+    expect(
+      api.call('PUT', destination, {
+        json: { callback_url: 'http://127.0.0.1:8080/events' },
+      }).status
+    ).toBe(200);
+    const json = {
+      message_id: 'ses-3',
+      event_type: 'Delivery',
+      request_id: 'event-retry',
+    };
+    const event = api.call('POST', '/admin/v1/ses-events', { json });
+    expect(event.status).toBe(201);
+    expect(event.body).toMatchObject({
+      event_type: 'Delivery',
+      callback: {
+        state: 'failed',
+        error: 'Mock mode does not make callback requests',
+      },
+    });
+    expect(api.call('POST', '/admin/v1/ses-events', { json }).body).toEqual(
+      event.body
+    );
+    expect(
+      api.call('POST', '/admin/v1/ses-events', {
+        json: { ...json, event_type: 'Bounce' },
+      }).status
+    ).toBe(400);
+    expect(api.call('DELETE', destination).status).toBe(204);
+    expect(api.call('GET', history).body).toEqual({
+      items: [event.body],
+      next: null,
+    });
+    expect(
+      api.call('GET', '/admin/v1/mailboxes/demo%40sqrzl.test/messages/ses-3')
+        .body
+    ).toMatchObject({ delivery_state: 'delivered' });
+  });
+
+  test('removes the conversation after deleting its last message', () => {
+    const api = harness();
+    api.login();
+    const messages = '/admin/v1/text-conversations/%2B15551230002/messages';
+    expect(api.call('DELETE', `${messages}/txt-3`).status).toBe(200);
+    expect(api.call('GET', messages).body).toEqual({ items: [], next: null });
+    expect(
+      api.call('GET', '/admin/v1/text-conversations?search=15551230002').body
+    ).toEqual({ items: [], next: null });
   });
 
   test('simulates inbound text, stores destinations, transitions, retries, downloads media, and deletes conversations', () => {

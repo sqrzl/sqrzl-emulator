@@ -1,24 +1,19 @@
 import { state } from '@askrjs/askr';
-import { Show } from '@askrjs/askr/control';
 import { createMutation } from '@askrjs/askr/data';
 import { navigate } from '@askrjs/askr/router';
 import { MessageSquarePlusIcon } from '@askrjs/lucide';
-import { Button, Field, FieldError, Block } from '@askrjs/themes/components';
 import {
+  Block,
+  Button,
   Dialog,
   DialogClose,
   DialogContent,
   DialogOverlay,
   DialogPortal,
+  Field,
+  FieldError,
   Input,
   Label,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectItemText,
-  SelectPortal,
-  SelectTrigger,
-  SelectValue,
   Textarea,
 } from '@askrjs/themes/components';
 import type {
@@ -27,69 +22,61 @@ import type {
 } from '@/adapters/api.g';
 import { simulateInboundText } from '../texts.query';
 import { textConversationListKey } from '@/features/text-conversations';
+import { textMessageListKey } from '@/features/text-messages';
 import { textMessagePath } from '@/shared/routes';
 import DialogFooter from '@/components/dialog/dialog-footer';
 import DialogForm from '@/components/dialog/dialog-form';
 import DialogHeader from '@/components/dialog/dialog-header';
+import ProviderField from './provider-field';
 
-const providers: Array<{ value: TextProvider; label: string }> = [
-  { value: 'twilio', label: 'Twilio' },
-  { value: 'sns', label: 'Amazon SNS' },
-  { value: 'aws-sms-voice-v2', label: 'AWS SMS Voice v2' },
-  { value: 'acs', label: 'Azure Communication Services' },
-];
+async function encodeMedia(file: File) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCodePoint(byte);
+  return {
+    filename: file.name,
+    content_type: file.type || 'application/octet-stream',
+    content_base64: window.btoa(binary),
+  };
+}
 
 export default function SimulationDialog() {
   const [open, setOpen] = state(false);
   const [provider, setProvider] = state<TextProvider>('twilio');
   const [error, setError] = state('');
-  let fromInput: HTMLInputElement | null = null;
-  let toInput: HTMLInputElement | null = null;
-  let bodyInput: HTMLTextAreaElement | null = null;
-  let mediaInput: HTMLInputElement | null = null;
-
   const create = createMutation({
-    action: (payload: InboundTextSimulationRequest, { signal }) =>
-      simulateInboundText(payload, signal),
-    affects: () => [textConversationListKey],
+    action: async (
+      input: { payload: InboundTextSimulationRequest; file?: File },
+      { signal }
+    ) => {
+      const media = input.file ? [await encodeMedia(input.file)] : undefined;
+      return simulateInboundText({ ...input.payload, media }, signal);
+    },
+    affects: (_, message) => [
+      textConversationListKey,
+      textMessageListKey(message.peer),
+    ],
     afterSuccess: 'invalidate',
   });
 
-  async function submit(event: Event): Promise<void> {
+  async function submit(event: Event) {
     event.preventDefault();
-    const from = fromInput?.value.trim() ?? '';
-    const to = toInput?.value.trim() ?? '';
-    const body = bodyInput?.value ?? '';
+    if (create.pending || !(event.target instanceof HTMLFormElement)) return;
+    const form = new FormData(event.target);
+    const from = String(form.get('from') ?? '').trim();
+    const to = String(form.get('to') ?? '').trim();
+    const body = String(form.get('body') ?? '');
+    const media = form.get('media');
     if (!from || !to) {
       setError('From and to phone numbers are required.');
       return;
     }
 
-    const media = [] as NonNullable<InboundTextSimulationRequest['media']>;
-    const file = mediaInput?.files?.[0];
-    if (file) {
-      if (provider() !== 'twilio') {
-        setError('Inbound MMS media is supported only for Twilio.');
-        return;
-      }
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      let binary = '';
-      for (const byte of bytes) binary += String.fromCharCode(byte);
-      media.push({
-        filename: file.name,
-        content_type: file.type || 'application/octet-stream',
-        content_base64: window.btoa(binary),
-      });
-    }
-
     setError('');
     try {
       const message = await create.execute({
-        provider: provider(),
-        from,
-        to,
-        body,
-        media: media.length ? media : undefined,
+        payload: { provider: provider(), from, to, body },
+        file: media instanceof File && media.name ? media : undefined,
       });
       setOpen(false);
       navigate(textMessagePath(message.peer, message.message_id));
@@ -104,7 +91,12 @@ export default function SimulationDialog() {
 
   return (
     <>
-      <Button onPress={() => setOpen(true)}>
+      <Button
+        onPress={() => {
+          setError('');
+          setOpen(true);
+        }}
+      >
         <MessageSquarePlusIcon aria-hidden="true" /> Simulate inbound
       </Button>
       <Dialog open={open()} onOpenChange={setOpen}>
@@ -114,82 +106,64 @@ export default function SimulationDialog() {
             <Block direction="column" gap="md">
               <DialogHeader title="Simulate inbound text">
                 <p>
-                  Store an inbound provider event and attempt its configured
-                  destination.
+                  Receive a text at a local number and trigger its configured
+                  callback.
                 </p>
               </DialogHeader>
               <DialogForm onSubmit={(event) => void submit(event)}>
-                <Field>
-                  <Label for="text-provider">Provider</Label>
-                  <Select
-                    id="text-provider"
-                    value={provider()}
-                    onValueChange={(value) =>
-                      setProvider(value as TextProvider)
-                    }
-                  >
-                    <SelectTrigger aria-label="Text provider">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectPortal>
-                      <SelectContent>
-                        {providers.map((item) => (
-                          <SelectItem value={item.value} key={item.value}>
-                            <SelectItemText>{item.label}</SelectItemText>
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </SelectPortal>
-                  </Select>
-                </Field>
-                <Field>
-                  <Label for="text-from">From</Label>
-                  <Input
-                    id="text-from"
-                    type="tel"
-                    required
-                    placeholder="+15551234567"
-                    ref={(node: Element | null) => {
-                      fromInput = node as HTMLInputElement | null;
-                    }}
-                  />
-                </Field>
-                <Field>
-                  <Label for="text-to">To (local number)</Label>
-                  <Input
-                    id="text-to"
-                    type="tel"
-                    required
-                    placeholder="+15557654321"
-                    ref={(node: Element | null) => {
-                      toInput = node as HTMLInputElement | null;
-                    }}
-                  />
-                </Field>
+                <ProviderField
+                  id="text-provider"
+                  value={provider()}
+                  onChange={setProvider}
+                  disabled={create.pending}
+                />
+                <Block rowFrom="sm" gap="md">
+                  <Field data-sqrzl-slot="phone-field">
+                    <Label for="text-from">From</Label>
+                    <Input
+                      id="text-from"
+                      name="from"
+                      type="tel"
+                      required
+                      disabled={create.pending}
+                      placeholder="+15551234567"
+                    />
+                  </Field>
+                  <Field data-sqrzl-slot="phone-field">
+                    <Label for="text-to">To (local number)</Label>
+                    <Input
+                      id="text-to"
+                      name="to"
+                      type="tel"
+                      required
+                      disabled={create.pending}
+                      placeholder="+15557654321"
+                    />
+                  </Field>
+                </Block>
                 <Field>
                   <Label for="text-body">Body</Label>
                   <Textarea
                     id="text-body"
+                    name="body"
+                    disabled={create.pending}
                     placeholder="Message body"
-                    ref={(node: Element | null) => {
-                      bodyInput = node as HTMLTextAreaElement | null;
-                    }}
                   />
                 </Field>
-                <Field>
-                  <Label for="text-media">Twilio MMS media (optional)</Label>
-                  <Input
-                    id="text-media"
-                    type="file"
-                    disabled={provider() !== 'twilio'}
-                    ref={(node: Element | null) => {
-                      mediaInput = node as HTMLInputElement | null;
-                    }}
-                  />
-                </Field>
-                <Show when={error()}>
+                {provider() === 'twilio' ? (
+                  <Field>
+                    <Label for="text-media">MMS media (optional)</Label>
+                    <Input
+                      id="text-media"
+                      name="media"
+                      type="file"
+                      disabled={create.pending}
+                    />
+                  </Field>
+                ) : null}
+                {error() ? (
                   <FieldError role="alert">{error()}</FieldError>
-                </Show>
+                ) : null}
                 <DialogFooter>
                   <DialogClose asChild>
                     <Button variant="secondary" disabled={create.pending}>
@@ -197,7 +171,7 @@ export default function SimulationDialog() {
                     </Button>
                   </DialogClose>
                   <Button type="submit" disabled={create.pending}>
-                    {create.pending ? 'Simulating...' : 'Simulate inbound'}
+                    {create.pending ? 'Simulating…' : 'Simulate inbound'}
                   </Button>
                 </DialogFooter>
               </DialogForm>

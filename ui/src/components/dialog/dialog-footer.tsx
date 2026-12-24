@@ -8,7 +8,7 @@ export default function DialogFooter({ children }: { children?: unknown }) {
       justify="end"
       align="center"
       gap="xs"
-      style={{ flexWrap: 'wrap' }}
+      wrap
       width="full"
     >
       {children}

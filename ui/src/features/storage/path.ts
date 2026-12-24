@@ -19,14 +19,14 @@ export function normalizeStoragePathPrefix(pathPrefix: string): string {
     .trim()
     .split('/')
     .filter(Boolean)
-    .map(decodePathSegment)
+    .map((segment) => decodePathSegment(segment))
     .join('/');
 
   return normalized ? `${normalized}/` : '';
 }
 
 export function parentStoragePathPrefix(pathPrefix: string): string {
-  const trimmed = normalizeStoragePathPrefix(pathPrefix).replace(/\/$/, '');
+  const trimmed = normalizeStoragePathPrefix(pathPrefix).replace(/\/$/u, '');
   const lastSlash = trimmed.lastIndexOf('/');
   if (lastSlash < 0) {
     return '';
@@ -37,7 +37,7 @@ export function parentStoragePathPrefix(pathPrefix: string): string {
 
 export function storagePathSegments(pathPrefix: string): string[] {
   return normalizeStoragePathPrefix(pathPrefix)
-    .replace(/\/$/, '')
+    .replace(/\/$/u, '')
     .split('/')
     .filter(Boolean);
 }
@@ -58,7 +58,7 @@ export function storagePathCrumbs(pathPrefix: string): FolderCrumb[] {
 
 export function storagePathLabel(fallback: string, pathPrefix: string): string {
   const segments = storagePathSegments(pathPrefix);
-  return segments.length > 0 ? segments[segments.length - 1] : fallback;
+  return segments.at(-1) ?? fallback;
 }
 
 export function blobFileName(blobKey: string): string {
@@ -87,7 +87,7 @@ export function resolveUploadObjectKey({
   typedKey: string;
 }): string {
   const normalizedPrefix = normalizeStoragePathPrefix(pathPrefix);
-  const normalizedKey = (typedKey || fileName).trim().replace(/^\/+/, '');
+  const normalizedKey = (typedKey || fileName).trim().replace(/^\/+/u, '');
 
   if (!normalizedPrefix || normalizedKey.startsWith(normalizedPrefix)) {
     return normalizedKey;

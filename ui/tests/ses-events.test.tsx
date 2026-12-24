@@ -1,3 +1,5 @@
+import { mockFetch } from './mock-fetch';
+import { setTimeout as delay } from 'node:timers/promises';
 import { cleanupApp, createSPA } from '@askrjs/askr/boot';
 import { createRouteRegistry, route } from '@askrjs/askr/router';
 import { afterEach, expect, it } from 'vite-plus/test';
@@ -12,7 +14,7 @@ afterEach(() => {
   }
   globalThis.fetch = originalFetch;
 });
-const flush = () => new Promise((resolve) => setTimeout(resolve, 25));
+const flush = () => delay(25);
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -20,7 +22,7 @@ const json = (body: unknown, status = 200) =>
   });
 async function mount() {
   root = document.createElement('div');
-  document.body.appendChild(root);
+  document.body.append(root);
   window.history.pushState(null, '', '/');
   await createSPA({
     root,
@@ -41,8 +43,7 @@ function button(label: string) {
 }
 it('shows pending callback uncertainty and never automatically resends it', async () => {
   let writes = 0;
-  globalThis.fetch = async (input, init) => {
-    const request = new Request(input, init);
+  mockFetch((request) => {
     if (request.method !== 'GET') writes++;
     return request.url.includes('/ses-events?')
       ? json({
@@ -66,7 +67,7 @@ it('shows pending callback uncertainty and never automatically resends it', asyn
           ],
         })
       : json({ error: 'No destination' }, 404);
-  };
+  });
   await mount();
   expect(root.textContent).toContain('Delivery status is uncertain');
   expect(root.textContent).toContain('intent-1');
@@ -101,8 +102,7 @@ it('retains the same request identity after a lost simulation response', async (
 
 it('loads the next history page without retaining old payloads and can return', async () => {
   const queried: string[] = [];
-  globalThis.fetch = async (input, init) => {
-    const request = new Request(input, init);
+  mockFetch((request) => {
     if (!request.url.includes('/ses-events?'))
       return json({ error: 'No destination' }, 404);
     const next = new URL(request.url).searchParams.get('next');
@@ -121,7 +121,7 @@ it('loads the next history page without retaining old payloads and can return', 
       ],
       next: next ? null : 'opaque-next',
     });
-  };
+  });
   await mount();
   expect(root.textContent).toContain('first-event');
   button('Next events').click();

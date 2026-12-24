@@ -1,41 +1,29 @@
-import { For, Show } from '@askrjs/askr/control';
-import { resource } from '@askrjs/askr/resources';
 import { state } from '@askrjs/askr';
+import { resource } from '@askrjs/askr/resources';
 import { DownloadIcon } from '@askrjs/lucide';
 import {
   Badge,
-  Button,
-  DataTable,
-  EmptyState,
-  FieldError,
-  Spinner,
   Block,
+  Button,
+  FieldError,
+  Heading,
   Text,
-  Toolbar,
 } from '@askrjs/themes/components';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeaderCell,
-  TableRow,
-} from '@askrjs/themes/components';
-import {
-  MailAddress,
-  MessageAttachmentSummary,
-  MessageDetail,
-  MessageTag,
-} from '@/adapters/api.g';
+import type { MessageDetail, MessageAttachmentSummary } from '@/adapters/api.g';
 import { formatByteCount, formatRelativeTime } from '@/shared/format';
+import { saveDownload } from '@/shared/download';
 import { statusTone } from '@/shared/status';
+import DetailResource from '@/components/data-display/detail-resource';
+import DetailSection from '@/components/data-display/detail-section';
+import FileTable from '@/components/data-display/file-table';
+import SummaryTable from '@/components/data-display/summary-table';
 import Timestamp from '@/components/data-display/timestamp';
+import { formatAddressList } from '../format';
 import {
   downloadMessageAttachment,
   downloadMessageContent,
   getMessageDetail,
 } from '../messages.query';
-
 import SesEventsPanel from './ses-events-panel';
 
 export default function MessageDetails({
@@ -47,407 +35,179 @@ export default function MessageDetails({
 }) {
   const detail = resource(
     ({ signal }) =>
-      getMessageDetail({
-        mailbox: mailboxName,
-        messageId,
-        signal,
-      }),
+      getMessageDetail({ mailbox: mailboxName, messageId, signal }),
     [mailboxName, messageId]
   );
 
-  const [contentDownloadPending, setContentDownloadPending] = state(false);
-  const [attachmentDownloadPendingId, setAttachmentDownloadPendingId] = state<
-    string | null
-  >(null);
-  const [downloadError, setDownloadError] = state('');
+  return (
+    <DetailResource result={detail} errorTitle="Message could not load">
+      {(message) => <MailContent message={message} refresh={detail.refresh} />}
+    </DetailResource>
+  );
+}
 
-  function formatMailAddress({ email, name }: MailAddress): string {
-    return name ? `${name} <${email}>` : email;
-  }
+function MailContent({
+  message,
+  refresh,
+}: {
+  message: MessageDetail;
+  refresh: () => void;
+}) {
+  const [pending, setPending] = state<string | null>(null);
+  const [error, setError] = state('');
+  const { mailbox, message_id: messageId } = message;
 
-  function formatAddressList(addresses: MailAddress[]): string {
-    return addresses.map(formatMailAddress).join(', ') || 'None';
-  }
-
-  async function startDownload({
-    filename,
-    resolve,
-  }: {
-    filename: string;
-    resolve: () => Promise<Blob>;
-  }) {
-    const blob = await resolve();
-    const href = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = href;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => {
-      window.URL.revokeObjectURL(href);
-    }, 0);
-  }
-
-  async function downloadContent() {
-    if (contentDownloadPending()) {
-      return;
-    }
-
-    setContentDownloadPending(true);
-    setDownloadError('');
+  async function download(attachment?: MessageAttachmentSummary) {
+    if (pending() !== null) return;
+    const filename = attachment?.filename ?? `${messageId}.eml`;
+    setPending(filename);
+    setError('');
     try {
-      await startDownload({
-        filename: `${messageId}.eml`,
-        resolve: () =>
-          downloadMessageContent({
-            mailbox: mailboxName,
-            messageId,
-          }),
-      });
-    } catch (error) {
-      setDownloadError(
-        error instanceof Error
-          ? error.message
-          : 'The raw message content could not be downloaded.'
+      const blob = attachment
+        ? await downloadMessageAttachment({ mailbox, messageId, filename })
+        : await downloadMessageContent({ mailbox, messageId });
+      saveDownload(blob, filename);
+    } catch (caught) {
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : `Could not download ${filename}.`
       );
     } finally {
-      setContentDownloadPending(false);
-    }
-  }
-
-  async function downloadAttachment(attachment: MessageAttachmentSummary) {
-    if (attachmentDownloadPendingId()) {
-      return;
-    }
-
-    setAttachmentDownloadPendingId(attachment.filename);
-    setDownloadError('');
-    try {
-      await startDownload({
-        filename: attachment.filename,
-        resolve: () =>
-          downloadMessageAttachment({
-            mailbox: mailboxName,
-            messageId,
-            filename: attachment.filename,
-          }),
-      });
-    } catch (error) {
-      setDownloadError(
-        error instanceof Error
-          ? error.message
-          : `The attachment ${attachment.filename} could not be downloaded.`
-      );
-    } finally {
-      setAttachmentDownloadPendingId(null);
+      setPending(null);
     }
   }
 
   return (
-    <Block direction="column" gap="md">
-      <Show when={downloadError()}>
-        <FieldError role="alert">{downloadError()}</FieldError>
-      </Show>
-
-      <Show when={detail.error && !detail.value}>
-        <EmptyState
-          title="Message could not load"
-          description="Retry the admin API call to see message details."
-          action={<Button onPress={() => detail.refresh()}>Retry</Button>}
-        />
-      </Show>
-
-      <Show when={detail.pending && !detail.value}>
-        <Block direction="row" justify="center" align="center">
-          <Spinner />
+    <Block direction="column" gap="lg">
+      <Block direction="column" gap="sm">
+        <Block direction="row" align="center" gap="sm" wrap>
+          <Heading level={2} size="xl" wrap="anywhere">
+            {message.subject || '(no subject)'}
+          </Heading>
+          <Badge variant={statusTone(message.delivery_state)}>
+            {message.delivery_state}
+          </Badge>
         </Block>
-      </Show>
+        <Text size="sm" tone="muted" wrap="anywhere">
+          {formatAddressList([message.from])} ·{' '}
+          <Timestamp
+            value={message.received_at}
+            relative={formatRelativeTime(message.received_at)}
+            detailed
+          />
+        </Text>
+        {message.delivery_detail ? (
+          <Text tone="muted" wrap="anywhere">
+            {message.delivery_detail}
+          </Text>
+        ) : null}
+      </Block>
+      {error() ? <FieldError role="alert">{error()}</FieldError> : null}
+      <DetailSection
+        id="mail-message-body-title"
+        title="Body"
+        actions={
+          <Button
+            variant="secondary"
+            disabled={pending() !== null}
+            onPress={() => void download()}
+          >
+            <DownloadIcon aria-hidden="true" />
+            {pending() === `${messageId}.eml`
+              ? 'Downloading…'
+              : 'Download raw content'}
+          </Button>
+        }
+      >
+        {message.body_text ? (
+          <pre data-sqrzl-slot="text-payload">{message.body_text}</pre>
+        ) : null}
+        {message.body_html ? (
+          <details open={!message.body_text}>
+            <summary>HTML source</summary>
+            <pre data-sqrzl-slot="text-payload">{message.body_html}</pre>
+          </details>
+        ) : null}
+        {!message.body_text && !message.body_html ? (
+          <Text tone="muted">No message body.</Text>
+        ) : null}
+      </DetailSection>
 
-      <Show when={detail.value}>
-        {(message: MessageDetail) => (
-          <Block direction="column" gap="md">
-            <section aria-labelledby="mail-message-summary-title">
-              <Block direction="column" gap="sm">
-                <Toolbar
-                  title={<span id="mail-message-summary-title">Summary</span>}
-                  actions={
-                    <Button
-                      onPress={() => void downloadContent()}
-                      disabled={contentDownloadPending()}
-                    >
-                      <DownloadIcon aria-hidden="true" />
-                      {contentDownloadPending()
-                        ? 'Downloading...'
-                        : 'Download raw content'}
-                    </Button>
-                  }
-                />
-                <DataTable
-                  data-sqrzl-slot="storage-table-scroll"
-                  data-sqrzl-table-width="summary"
+      <DetailSection id="mail-message-attachments-title" title="Attachments">
+        {message.attachments.length > 0 ? (
+          <FileTable
+            files={message.attachments.map((attachment) => ({
+              id: attachment.filename,
+              name: attachment.filename,
+              contentType: attachment.content_type,
+              size: formatByteCount(attachment.size),
+              action: (
+                <Button
+                  variant="secondary"
+                  disabled={pending() !== null}
+                  onPress={() => void download(attachment)}
                 >
-                  <Table>
-                    <TableBody>
-                      <TableRow>
-                        <TableHeaderCell>Mailbox</TableHeaderCell>
-                        <TableCell>{message.mailbox}</TableCell>
-                      </TableRow>
-                      <TableRow>
-                        <TableHeaderCell>Message ID</TableHeaderCell>
-                        <TableCell>{message.message_id}</TableCell>
-                      </TableRow>
-                      <TableRow>
-                        <TableHeaderCell>Received</TableHeaderCell>
-                        <TableCell>
-                          <Timestamp
-                            value={message.received_at}
-                            relative={formatRelativeTime(message.received_at)}
-                            detailed
-                          />
-                        </TableCell>
-                      </TableRow>
-                      <TableRow>
-                        <TableHeaderCell>From</TableHeaderCell>
-                        <TableCell>
-                          {formatAddressList([message.from])}
-                        </TableCell>
-                      </TableRow>
-                      <TableRow>
-                        <TableHeaderCell>To</TableHeaderCell>
-                        <TableCell>{formatAddressList(message.to)}</TableCell>
-                      </TableRow>
-                      <TableRow>
-                        <TableHeaderCell>CC</TableHeaderCell>
-                        <TableCell>{formatAddressList(message.cc)}</TableCell>
-                      </TableRow>
-                      <TableRow>
-                        <TableHeaderCell>BCC</TableHeaderCell>
-                        <TableCell>{formatAddressList(message.bcc)}</TableCell>
-                      </TableRow>
-                      <TableRow>
-                        <TableHeaderCell>Subject</TableHeaderCell>
-                        <TableCell>{message.subject}</TableCell>
-                      </TableRow>
-                      <TableRow>
-                        <TableHeaderCell>Source protocol</TableHeaderCell>
-                        <TableCell>{message.source_protocol}</TableCell>
-                      </TableRow>
-                      <TableRow>
-                        <TableHeaderCell>Delivery state</TableHeaderCell>
-                        <TableCell>
-                          <Badge variant={statusTone(message.delivery_state)}>
-                            {message.delivery_state}
-                          </Badge>
-                        </TableCell>
-                      </TableRow>
-                      <TableRow>
-                        <TableHeaderCell>Delivery detail</TableHeaderCell>
-                        <TableCell>{message.delivery_detail ?? '—'}</TableCell>
-                      </TableRow>
-                      <TableRow>
-                        <TableHeaderCell>Thread ID</TableHeaderCell>
-                        <TableCell>{message.thread_id ?? '—'}</TableCell>
-                      </TableRow>
-                      <Show when={Boolean(message.configuration_set_name)}>
-                        <TableRow>
-                          <TableHeaderCell>Configuration set</TableHeaderCell>
-                          <TableCell>
-                            {message.configuration_set_name ?? ''}
-                          </TableCell>
-                        </TableRow>
-                      </Show>
-                    </TableBody>
-                  </Table>
-                </DataTable>
-              </Block>
-            </section>
-
-            <section aria-labelledby="mail-message-headers-title">
-              <Block direction="column" gap="sm">
-                <Toolbar
-                  title={<span id="mail-message-headers-title">Headers</span>}
-                />
-                <Show
-                  when={Object.keys(message.headers).length > 0}
-                  fallback={<p>No headers were captured for this message.</p>}
-                >
-                  <DataTable
-                    data-sqrzl-slot="storage-table-scroll"
-                    data-sqrzl-table-width="summary"
-                  >
-                    <Table>
-                      <TableHead>
-                        <TableRow>
-                          <TableHeaderCell>Name</TableHeaderCell>
-                          <TableHeaderCell>Value</TableHeaderCell>
-                        </TableRow>
-                      </TableHead>
-                      <TableBody>
-                        <For
-                          each={Object.entries(message.headers)}
-                          by={([name]) => name}
-                        >
-                          {([name, value]) => (
-                            <TableRow key={name}>
-                              <TableHeaderCell>{name}</TableHeaderCell>
-                              <TableCell>{value}</TableCell>
-                            </TableRow>
-                          )}
-                        </For>
-                      </TableBody>
-                    </Table>
-                  </DataTable>
-                </Show>
-              </Block>
-            </section>
-
-            <Show when={(message.email_tags ?? []).length > 0}>
-              <section aria-labelledby="mail-message-tags-title">
-                <Block direction="column" gap="sm">
-                  <Toolbar
-                    title={<span id="mail-message-tags-title">Email tags</span>}
-                  />
-                  <DataTable
-                    data-sqrzl-slot="storage-table-scroll"
-                    data-sqrzl-table-width="summary"
-                  >
-                    <Table>
-                      <TableHead>
-                        <TableRow>
-                          <TableHeaderCell>Name</TableHeaderCell>
-                          <TableHeaderCell>Value</TableHeaderCell>
-                        </TableRow>
-                      </TableHead>
-                      <TableBody>
-                        <For
-                          each={message.email_tags ?? []}
-                          by={(tag: MessageTag) => tag.name}
-                        >
-                          {(tag: MessageTag) => (
-                            <TableRow key={tag.name}>
-                              <TableHeaderCell>{tag.name}</TableHeaderCell>
-                              <TableCell>{tag.value}</TableCell>
-                            </TableRow>
-                          )}
-                        </For>
-                      </TableBody>
-                    </Table>
-                  </DataTable>
-                </Block>
-              </section>
-            </Show>
-
-            <Show when={message.source_protocol === 'ses'}>
-              <SesEventsPanel
-                messageId={message.message_id}
-                configurationSet={message.configuration_set_name}
-              />
-            </Show>
-
-            <section aria-labelledby="mail-message-body-title">
-              <Block direction="column" gap="sm">
-                <Toolbar
-                  title={<span id="mail-message-body-title">Body</span>}
-                />
-                <Show when={Boolean(message.body_text)}>
-                  <Block direction="column" gap="xs">
-                    <Text size="sm" tone="muted">
-                      Plain text
-                    </Text>
-                    <pre data-sqrzl-slot="text-payload">
-                      {message.body_text ?? ''}
-                    </pre>
-                  </Block>
-                </Show>
-                <Show when={Boolean(message.body_html)}>
-                  <Block direction="column" gap="xs">
-                    <Text size="sm" tone="muted">
-                      HTML source
-                    </Text>
-                    <pre data-sqrzl-slot="text-payload">
-                      {message.body_html ?? ''}
-                    </pre>
-                  </Block>
-                </Show>
-                <Show when={!message.body_text && !message.body_html}>
-                  <p>No body was captured for this message.</p>
-                </Show>
-              </Block>
-            </section>
-
-            <section aria-labelledby="mail-message-attachments-title">
-              <Block direction="column" gap="sm">
-                <Toolbar
-                  title={
-                    <span id="mail-message-attachments-title">Attachments</span>
-                  }
-                />
-                <Show
-                  when={message.attachments.length > 0}
-                  fallback={<p>No attachments on this message.</p>}
-                >
-                  <DataTable
-                    data-sqrzl-slot="storage-table-scroll"
-                    data-sqrzl-table-width="detail"
-                  >
-                    <Table>
-                      <TableHead>
-                        <TableRow>
-                          <TableHeaderCell>Filename</TableHeaderCell>
-                          <TableHeaderCell>Content type</TableHeaderCell>
-                          <TableHeaderCell>Size</TableHeaderCell>
-                          <TableHeaderCell>
-                            <Block direction="row" justify="end">
-                              Actions
-                            </Block>
-                          </TableHeaderCell>
-                        </TableRow>
-                      </TableHead>
-                      <TableBody>
-                        <For
-                          each={message.attachments}
-                          by={(attachment) => attachment.filename}
-                        >
-                          {(attachment) => (
-                            <TableRow key={attachment.filename}>
-                              <TableCell>{attachment.filename}</TableCell>
-                              <TableCell>{attachment.content_type}</TableCell>
-                              <TableCell>
-                                {formatByteCount(attachment.size)}
-                              </TableCell>
-                              <TableCell>
-                                <Block direction="row" justify="end">
-                                  <Button
-                                    variant="secondary"
-                                    disabled={
-                                      attachmentDownloadPendingId() ===
-                                      attachment.filename
-                                    }
-                                    onPress={() =>
-                                      void downloadAttachment(attachment)
-                                    }
-                                  >
-                                    <DownloadIcon aria-hidden="true" />
-                                    {attachmentDownloadPendingId() ===
-                                    attachment.filename
-                                      ? 'Downloading...'
-                                      : 'Download'}
-                                  </Button>
-                                </Block>
-                              </TableCell>
-                            </TableRow>
-                          )}
-                        </For>
-                      </TableBody>
-                    </Table>
-                  </DataTable>
-                </Show>
-              </Block>
-            </section>
-          </Block>
+                  <DownloadIcon aria-hidden="true" />
+                  {pending() === attachment.filename
+                    ? 'Downloading…'
+                    : 'Download'}
+                </Button>
+              ),
+            }))}
+          />
+        ) : (
+          <Text tone="muted">No attachments.</Text>
         )}
-      </Show>
+      </DetailSection>
+
+      {message.source_protocol === 'ses' ? (
+        <SesEventsPanel
+          messageId={messageId}
+          configurationSet={message.configuration_set_name}
+          onSimulated={refresh}
+        />
+      ) : null}
+
+      <MailMetadata message={message} />
     </Block>
+  );
+}
+
+function MailMetadata({ message }: { message: MessageDetail }) {
+  const headers = Object.entries(message.headers);
+  const tags = message.email_tags ?? [];
+  const rows: Array<[string, string]> = [
+    ['From', formatAddressList([message.from])],
+    ['To', formatAddressList(message.to)],
+    ['CC', formatAddressList(message.cc)],
+    ['BCC', formatAddressList(message.bcc)],
+    ['Mailbox', message.mailbox],
+    ['Message ID', message.message_id],
+    ['Source protocol', message.source_protocol.toUpperCase()],
+    ['Thread ID', message.thread_id ?? '—'],
+  ];
+  if (message.configuration_set_name) {
+    rows.push(['Configuration set', message.configuration_set_name]);
+  }
+
+  return (
+    <>
+      <DetailSection id="mail-message-summary-title" title="Summary">
+        <SummaryTable rows={rows} />
+      </DetailSection>
+      {tags.length > 0 ? (
+        <DetailSection id="mail-message-tags-title" title="Email tags">
+          <SummaryTable rows={tags.map((tag) => [tag.name, tag.value])} />
+        </DetailSection>
+      ) : null}
+      <DetailSection id="mail-message-headers-title" title="Headers">
+        {headers.length > 0 ? (
+          <SummaryTable rows={headers} />
+        ) : (
+          <Text tone="muted">No headers captured.</Text>
+        )}
+      </DetailSection>
+    </>
   );
 }

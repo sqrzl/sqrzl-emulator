@@ -94,6 +94,7 @@ function mail(
     message_id: id,
     received_at: time(minute),
     source_protocol: source,
+    configuration_set_name: source === 'ses' ? 'mock-events' : undefined,
     delivery_state: state,
     delivery_detail: state === 'bounced' ? 'Mailbox unavailable' : null,
     subject,
@@ -314,6 +315,8 @@ export function createFixtureState(): MockState {
       }, [])
     ),
     destinations: new Map(),
+    sesDestinations: new Map(),
+    sesEvents: [],
     sequence: 100,
   };
 }

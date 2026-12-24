@@ -40,6 +40,11 @@ export async function listSesEvents(
     )
   );
 }
-export async function simulateSesEvent(body: SimulateSesEventRequest) {
-  return unwrapProtectedResponse(await adminApi.simulateSesEvent(body));
+export async function simulateSesEvent(
+  body: SimulateSesEventRequest,
+  signal: AbortSignal
+) {
+  return unwrapProtectedResponse(
+    await adminApi.simulateSesEvent(body, { signal })
+  );
 }

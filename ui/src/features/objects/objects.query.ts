@@ -8,7 +8,10 @@ import type {
   TagsResponse,
 } from '@/adapters/api.g';
 import { blobIdFromBlobKey } from '@/shared/routes';
-import { unwrapProtectedResponse } from '@/features/auth';
+import {
+  unwrapProtectedDownload,
+  unwrapProtectedResponse,
+} from '@/features/auth';
 
 export type ObjectPage = {
   folders: ObjectFolderInfo[];
@@ -304,14 +307,9 @@ export async function downloadObjectContent({
   const response = await adminApi.downloadObjectContent(bucketName, objectKey, {
     signal,
   });
-  const content = unwrapProtectedResponse(response) as unknown;
+  const blob = unwrapProtectedDownload(response);
   const contentType =
     response.headers.get('content-type') ?? 'application/octet-stream';
-  const blob =
-    content instanceof Blob
-      ? content
-      : new Blob([String(content ?? '')], { type: contentType });
-
   return {
     blob,
     contentType,

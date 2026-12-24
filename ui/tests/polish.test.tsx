@@ -1,3 +1,5 @@
+import { mockFetch } from './mock-fetch';
+import { setTimeout as delay } from 'node:timers/promises';
 import { cleanupApp, createSPA } from '@askrjs/askr/boot';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 import { routeRegistry } from '@/pages/_routes';
@@ -16,13 +18,8 @@ afterEach(() => {
 });
 
 async function open(path: string, failData = false): Promise<HTMLDivElement> {
-  globalThis.fetch = async (input: RequestInfo | URL) => {
-    const url =
-      typeof input === 'string'
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url;
+  mockFetch((request) => {
+    const url = request.url;
     if (failData && !url.endsWith('/auth/session'))
       return new Response(JSON.stringify({ error: 'Injected failure' }), {
         status: 500,
@@ -38,19 +35,19 @@ async function open(path: string, failData = false): Promise<HTMLDivElement> {
         headers: { 'content-type': 'application/json' },
       }
     );
-  };
+  });
   root = document.createElement('div');
-  document.body.appendChild(root);
+  document.body.append(root);
   window.history.pushState(null, '', path);
   await createSPA({ root, registry: routeRegistry });
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  await delay(25);
   return root;
 }
 
 describe('production admin journeys', () => {
   it('enters buckets from the home page when runtime authentication is open', async () => {
     const page = await open('/');
-    expect(page.textContent).toContain('Search buckets and open one');
+    expect(page.querySelector('h1')?.textContent).toBe('Buckets');
     expect(page.querySelector('input[type="password"]')).toBeNull();
   });
 

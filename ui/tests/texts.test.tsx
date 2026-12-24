@@ -1,9 +1,12 @@
+import { mockFetch } from './mock-fetch';
+import { setTimeout as delay } from 'node:timers/promises';
 import { cleanupApp, createSPA } from '@askrjs/askr/boot';
 import { createRouteRegistry, route } from '@askrjs/askr/router';
 import { describe, expect, it } from 'vite-plus/test';
 import TextMessagePage from '@/pages/app/texts/message';
 import TextConversationPage from '@/pages/app/texts/conversation';
 import TextsPage from '@/pages/app/texts';
+import { downloadTextMedia } from '@/features/text-messages/messages.query';
 
 const originalFetch = globalThis.fetch;
 
@@ -15,20 +18,40 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 async function flush(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await delay(0);
+  await delay(0);
 }
 
 async function mount(component: any, path = '/'): Promise<HTMLDivElement> {
   const registry = createRouteRegistry(() => route(path, component));
   const root = document.createElement('div');
-  document.body.appendChild(root);
+  document.body.append(root);
   window.history.pushState(null, '', path);
   await createSPA({ root, registry });
   return root;
 }
 
 describe('texts UI', () => {
+  it('downloads plain-text media as a file', async () => {
+    mockFetch(
+      () =>
+        new Response('Media content', {
+          headers: { 'content-type': 'text/plain' },
+        })
+    );
+    try {
+      const media = await downloadTextMedia({
+        peer: '+15550000002',
+        messageId: 'txt-1',
+        mediaId: 'media-1',
+      });
+      expect(media.type).toBe('text/plain');
+      expect(await media.text()).toBe('Media content');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('expands text message details beneath the selected row', async () => {
     const message = {
       message_id: 'txt-inline',
@@ -47,16 +70,12 @@ describe('texts UI', () => {
       created_at: '2026-08-17T14:00:00Z',
       updated_at: '2026-08-17T14:00:00Z',
     };
-    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request =
-        typeof input === 'string' || input instanceof URL
-          ? new Request(input, init)
-          : input;
+    mockFetch((request) => {
       const path = new URL(request.url, 'http://localhost').pathname;
       return path.endsWith('/messages')
         ? jsonResponse({ items: [message], next: null })
         : jsonResponse({ ...message, callback_attempts: [] });
-    };
+    });
     const root = await mount(() => (
       <TextConversationPage peer="+15550000002" />
     ));
@@ -85,7 +104,7 @@ describe('texts UI', () => {
   });
 
   it('renders populated conversations and opens simulation and destructive dialogs', async () => {
-    globalThis.fetch = async () =>
+    mockFetch(() =>
       jsonResponse({
         items: [
           {
@@ -98,7 +117,8 @@ describe('texts UI', () => {
           },
         ],
         next: null,
-      });
+      })
+    );
     const root = await mount(() => <TextsPage />);
     try {
       await flush();
@@ -132,7 +152,7 @@ describe('texts UI', () => {
   });
 
   it('renders delivery controls, media choices, and failed callback retry detail', async () => {
-    globalThis.fetch = async () =>
+    mockFetch(() =>
       jsonResponse({
         message_id: 'txt-1',
         provider_message_id: 'SM1',
@@ -176,7 +196,8 @@ describe('texts UI', () => {
             attempted_at: '2026-08-07T10:01:00Z',
           },
         ],
-      });
+      })
+    );
     const root = await mount(
       () => <TextMessagePage peer="+15550000002" messageId="txt-1" />,
       '/admin/text/%2B15550000002/txt-1'

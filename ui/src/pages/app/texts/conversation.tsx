@@ -9,8 +9,7 @@ export default function TextConversationPage({ peer }: { peer: string }) {
     <Page>
       <PageHeader
         data-sqrzl-slot="storage-page-header"
-        title={`Conversation ${peer}`}
-        description="Review inbound and outbound messages in canonical timestamp order."
+        title={peer}
         actions={
           <Button variant="secondary" asChild>
             <Link href={adminTextsPath()}>

@@ -1,6 +1,6 @@
-import { navigate } from '@askrjs/askr/router';
+import { Link } from '@askrjs/askr/router';
 import { ArrowLeftIcon } from '@askrjs/lucide';
-import { Block, Button, Page, PageHeader } from '@askrjs/themes/components';
+import { Button, Page, PageHeader } from '@askrjs/themes/components';
 import { MessageTable } from '@/features/messages';
 import { adminMailboxesPath } from '@/shared/routes';
 
@@ -9,18 +9,13 @@ export default function Mailbox({ mailboxName }: { mailboxName: string }) {
     <Page>
       <PageHeader
         data-sqrzl-slot="storage-page-header"
-        title={`Mailbox ${mailboxName}`}
-        description="Inspect messages captured for this mailbox."
+        title={mailboxName}
         actions={
-          <Block direction="row" gap="xs">
-            <Button
-              variant="secondary"
-              onPress={() => navigate(adminMailboxesPath())}
-            >
-              <ArrowLeftIcon aria-hidden="true" />
-              Back to mailboxes
-            </Button>
-          </Block>
+          <Button variant="secondary" asChild>
+            <Link href={adminMailboxesPath()}>
+              <ArrowLeftIcon aria-hidden="true" /> Back to mailboxes
+            </Link>
+          </Button>
         }
       />
 

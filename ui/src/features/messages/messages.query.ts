@@ -1,6 +1,9 @@
 import { adminApi } from '@/adapters';
 import type { MessageDetail, MessageSummary } from '@/adapters/api.g';
-import { unwrapProtectedResponse } from '@/features/auth';
+import {
+  unwrapProtectedDownload,
+  unwrapProtectedResponse,
+} from '@/features/auth';
 
 export type MessagePage = {
   items: MessageSummary[];
@@ -72,9 +75,9 @@ export async function downloadMessageContent({
   const response = await adminApi.getMailboxMessageContent(mailbox, messageId, {
     signal,
   });
-  const data = unwrapProtectedResponse(response);
-  return data as Blob;
+  return unwrapProtectedDownload(response);
 }
+
 export async function downloadMessageAttachment({
   mailbox,
   messageId,
@@ -92,6 +95,5 @@ export async function downloadMessageAttachment({
     filename,
     { signal }
   );
-  const data = unwrapProtectedResponse(response);
-  return data as Blob;
+  return unwrapProtectedDownload(response);
 }

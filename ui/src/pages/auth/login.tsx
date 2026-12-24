@@ -1,21 +1,17 @@
 import { state } from '@askrjs/askr';
 import { currentRoute, navigate } from '@askrjs/askr/router';
 import {
-  Button,
   Block,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
+  Button,
   Field,
+  FieldError,
   Input,
   Label,
-  Page,
   Text,
 } from '@askrjs/themes/components';
 import { isDevAuthBypassed, loginAdminSession } from '@/features/auth';
 import { adminBucketsPath } from '@/shared/routes';
+import AuthCard from './auth-card';
 
 function resolveNextTarget() {
   const next = currentRoute().query.get('next');
@@ -25,60 +21,21 @@ function resolveNextTarget() {
 }
 
 export default function LoginPage() {
-  const devAuthBypassed = isDevAuthBypassed();
-  const nextTarget = resolveNextTarget();
-
-  if (devAuthBypassed) {
-    return (
-      <Page background="muted" center>
-        <Block
-          as="section"
-          align="center"
-          justify="center"
-          grow
-          data-sqrzl-slot="auth-centered"
-        >
-          <Block direction="column" width="full" maxWidth="sm">
-            <Card variant="raised">
-              <CardHeader>
-                <CardTitle>Local development mode</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <Block direction="column" gap="md">
-                  <p>
-                    Admin sign-in is bypassed while running the local dev UI.
-                  </p>
-                  <Button onPress={() => navigate(nextTarget)}>
-                    Open buckets
-                  </Button>
-                </Block>
-              </CardContent>
-            </Card>
-          </Block>
-        </Block>
-      </Page>
-    );
-  }
-
   const [error, setError] = state('');
   const [isSigningIn, setIsSigningIn] = state(false);
-  const [username, setUsername] = state('');
-  const [password, setPassword] = state('');
+  const nextTarget = resolveNextTarget();
 
-  async function handleSubmit(event?: { preventDefault?: () => void }) {
-    event?.preventDefault?.();
+  async function handleSubmit(event: Event) {
+    event.preventDefault();
+    if (isSigningIn() || !(event.target instanceof HTMLFormElement)) return;
 
-    if (isSigningIn()) {
-      return;
-    }
-
+    const form = new FormData(event.target);
     setError('');
     setIsSigningIn(true);
-
     try {
       await loginAdminSession({
-        username: username().trim(),
-        password: password(),
+        username: String(form.get('username') ?? '').trim(),
+        password: String(form.get('password') ?? ''),
       });
       navigate(nextTarget, { history: 'replace' });
     } catch (caughtError) {
@@ -92,76 +49,60 @@ export default function LoginPage() {
     }
   }
 
-  return (
-    <Page background="muted" center>
-      <Block
-        as="section"
-        align="center"
-        justify="center"
-        grow
-        data-sqrzl-slot="auth-centered"
-      >
-        <Block direction="column" width="full" maxWidth="sm">
-          <Card variant="raised">
-            <CardHeader>
-              <CardTitle>Sign in</CardTitle>
-              <CardDescription>Sign in to Sqrzl to continue.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <form onSubmit={handleSubmit}>
-                <Block direction="column" gap="md">
-                  <Field>
-                    <Label for="username">Username</Label>
-                    <Input
-                      id="username"
-                      name="username"
-                      type="text"
-                      autoComplete="username"
-                      disabled={isSigningIn()}
-                      placeholder="username"
-                      value={username()}
-                      onInput={(event: Event) => {
-                        setUsername((event.target as HTMLInputElement).value);
-                      }}
-                    />
-                  </Field>
-                  <Field>
-                    <Label for="password">Password</Label>
-                    <Input
-                      id="password"
-                      name="password"
-                      type="password"
-                      autoComplete="current-password"
-                      disabled={isSigningIn()}
-                      placeholder="password"
-                      value={password()}
-                      onInput={(event: Event) => {
-                        setPassword((event.target as HTMLInputElement).value);
-                      }}
-                    />
-                  </Field>
-                  <div aria-live="assertive" aria-atomic="true">
-                    {error() ? (
-                      <Text tone="danger" size="sm">
-                        {error()}
-                      </Text>
-                    ) : null}
-                  </div>
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    width="full"
-                    disabled={isSigningIn()}
-                    aria-busy={isSigningIn()}
-                  >
-                    {isSigningIn() ? 'Signing in...' : 'Sign in'}
-                  </Button>
-                </Block>
-              </form>
-            </CardContent>
-          </Card>
+  if (isDevAuthBypassed()) {
+    return (
+      <AuthCard title="Local development mode">
+        <Block direction="column" gap="md">
+          <Text>Admin sign-in is bypassed in local development.</Text>
+          <Button onPress={() => navigate(nextTarget)}>Open admin</Button>
         </Block>
-      </Block>
-    </Page>
+      </AuthCard>
+    );
+  }
+
+  return (
+    <AuthCard title="Sign in">
+      <form onSubmit={handleSubmit}>
+        <Block direction="column" gap="md">
+          <Field>
+            <Label for="username">Username</Label>
+            <Input
+              id="username"
+              name="username"
+              autoComplete="username"
+              spellCheck={false}
+              required
+              disabled={isSigningIn()}
+            />
+          </Field>
+          <Field>
+            <Label for="password">Password</Label>
+            <Input
+              id="password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              required
+              disabled={isSigningIn()}
+            />
+          </Field>
+          <Block direction="column" gap="xs">
+            <div data-sqrzl-slot="auth-error">
+              {error() ? <FieldError role="alert">{error()}</FieldError> : null}
+            </div>
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              width="full"
+              disabled={isSigningIn()}
+              aria-busy={isSigningIn()}
+            >
+              {isSigningIn() ? 'Signing in…' : 'Sign in'}
+            </Button>
+          </Block>
+        </Block>
+      </form>
+    </AuthCard>
   );
 }

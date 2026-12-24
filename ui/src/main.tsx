@@ -4,6 +4,6 @@ import { routeRegistry } from './pages/_routes';
 import './styles.css';
 
 await createSPA({
-  root: document.getElementById('app')!,
+  root: document.querySelector('#app')!,
   registry: routeRegistry,
 });

@@ -1,15 +1,18 @@
 import { Link } from '@askrjs/askr/router';
 import { Button, EmptyState, Page } from '@askrjs/themes/components';
+import { ArrowLeftIcon } from '@askrjs/lucide';
 
 export default function NotFoundPage() {
   return (
-    <Page>
+    <Page center>
       <EmptyState
         title="Page not found"
-        description="This page does not exist. Return home to continue."
+        description="Check the address or return to Sqrzl."
         action={
           <Button asChild>
-            <Link href="/">Return home</Link>
+            <Link href="/">
+              <ArrowLeftIcon aria-hidden="true" /> Return home
+            </Link>
           </Button>
         }
       />

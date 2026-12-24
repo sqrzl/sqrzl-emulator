@@ -1,7 +1,7 @@
 import { For } from '@askrjs/askr/control';
 import { Link } from '@askrjs/askr/router';
-import { DatabaseIcon, TrashIcon } from '@askrjs/lucide';
-import { Badge, Block, Button } from '@askrjs/themes/components';
+import { DatabaseIcon } from '@askrjs/lucide';
+import { Badge, Block } from '@askrjs/themes/components';
 import {
   Table,
   TableBody,
@@ -12,6 +12,10 @@ import {
 } from '@askrjs/themes/components';
 import { createMutation } from '@askrjs/askr/data';
 import BucketDeleteDialog from './bucket-delete-dialog';
+import {
+  ActionsHeader,
+  DeleteCell,
+} from '@/components/collections/row-actions';
 import DataTableSection from '@/components/collections/data-table-section';
 import Timestamp from '@/components/data-display/timestamp';
 import { createCursorList } from '@/shared/cursor-list';
@@ -54,7 +58,6 @@ export default function BucketTable() {
   });
 
   const buckets = list.items();
-  const hasBuckets = buckets.length > 0;
   const hasSearch = list.search().length > 0;
 
   return (
@@ -62,11 +65,7 @@ export default function BucketTable() {
       <DataTableSection
         searchInputId="bucket-search"
         searchLabel="Search buckets"
-        searchValue={list.search()}
-        onSearch={list.setSearch}
-        loading={list.pending() && !hasBuckets}
-        errored={Boolean(list.error()) && !hasBuckets}
-        empty={!hasBuckets}
+        list={list}
         emptyTitle={
           hasSearch ? 'No buckets match this search' : 'No buckets yet'
         }
@@ -76,37 +75,22 @@ export default function BucketTable() {
             : 'Create a bucket to start using the emulator.'
         }
         errorTitle="Buckets could not load"
-        errorDescription="Retry the admin API call to see the bucket list."
-        onRetry={() => list.refresh()}
-        hasNext={list.hasNext()}
-        hasPrevious={list.hasPrevious()}
-        onNext={() => list.next()}
-        onPrevious={() => list.previous()}
       >
-        <Table>
-          <TableHead>
+        <Table role="table">
+          <TableHead role="rowgroup">
             <TableRow>
               <TableHeaderCell>Bucket</TableHeaderCell>
               <TableHeaderCell>Versioning</TableHeaderCell>
               <TableHeaderCell>Created</TableHeaderCell>
-              <TableHeaderCell>
-                <Block direction="row" justify="end">
-                  Actions
-                </Block>
-              </TableHeaderCell>
+              <ActionsHeader />
             </TableRow>
           </TableHead>
-          <TableBody>
+          <TableBody role="rowgroup">
             <For each={buckets} by={(bucket) => bucket.name}>
               {(bucket) => (
                 <TableRow key={bucket.name}>
                   <TableCell>
-                    <Block
-                      direction="row"
-                      gap="xs"
-                      align="center"
-                      style={{ flexWrap: 'wrap' }}
-                    >
+                    <Block direction="row" gap="xs" align="center" wrap>
                       <DatabaseIcon aria-hidden="true" />
                       <Link href={bucketPath(bucket.name)}>{bucket.name}</Link>
                     </Block>
@@ -115,6 +99,7 @@ export default function BucketTable() {
                     <Badge
                       variant={bucket.versioningEnabled ? 'success' : 'outline'}
                     >
+                      <span data-sqrzl-slot="compact-label">Versioning </span>
                       {bucket.versioningEnabled ? 'Enabled' : 'Disabled'}
                     </Badge>
                   </TableCell>
@@ -124,20 +109,10 @@ export default function BucketTable() {
                       relative={formatRelativeTime(bucket.createdAt)}
                     />
                   </TableCell>
-                  <TableCell>
-                    <Block direction="row" justify="end" align="center">
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`Delete bucket ${bucket.name}`}
-                        onPress={() =>
-                          remover.open({ bucketName: bucket.name })
-                        }
-                      >
-                        <TrashIcon aria-hidden="true" />
-                      </Button>
-                    </Block>
-                  </TableCell>
+                  <DeleteCell
+                    label={`Delete bucket ${bucket.name}`}
+                    onDelete={() => remover.open({ bucketName: bucket.name })}
+                  />
                 </TableRow>
               )}
             </For>

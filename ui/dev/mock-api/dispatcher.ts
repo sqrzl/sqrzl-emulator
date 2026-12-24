@@ -3,6 +3,9 @@ import type {
   BucketPolicyDocument,
   InboundTextSimulationRequest,
   LifecycleConfiguration,
+  SesEventDestination,
+  SesEventRecord,
+  SimulateSesEventRequest,
   TextDeliveryRequest,
 } from '@/adapters/api.g';
 import { fixtureTime } from './fixtures';
@@ -62,7 +65,7 @@ function binary(
     headers: {
       'content-type': type,
       'content-length': String(bytes.byteLength),
-      'content-disposition': `attachment; filename="${filename.replace(/"/gu, '')}"`,
+      'content-disposition': `attachment; filename="${filename.replaceAll('"', '')}"`,
     },
     body: bytes,
   };
@@ -172,7 +175,7 @@ function handleBuckets(
   if (segments.length === 2) {
     if (request.method === 'GET') return ok(resolved.info);
     if (request.method === 'DELETE') {
-      if (resolved.objects.size)
+      if (resolved.objects.size > 0)
         return error(409, 'bucket_not_empty', 'Bucket is not empty', name);
       state.buckets.delete(name);
       return truth();
@@ -262,7 +265,10 @@ function handleBuckets(
       }
       return !needle || includes(item, needle);
     });
-    const result = page(items.map(objectInfo), url);
+    const result = page(
+      items.map((item) => objectInfo(item)),
+      url
+    );
     return ok({
       ...result,
       folders: [...folders.values()].filter(
@@ -324,7 +330,7 @@ function handleBuckets(
     return binary(
       item.bytes,
       item.content_type ?? 'application/octet-stream',
-      keyParts[keyParts.length - 1] ?? key
+      keyParts.at(-1) ?? key
     );
   }
   if (segments[4] === 'tags') {
@@ -426,6 +432,159 @@ function handleMail(
   }
 }
 
+function handleSes(
+  request: MockRequest,
+  state: MockState,
+  url: URL,
+  segments: string[]
+): MockResponse | undefined {
+  const [resource, name] = segments;
+  if (resource === 'ses-event-destinations' && segments.length === 2) {
+    const current = state.sesDestinations.get(name);
+    if (request.method === 'GET') {
+      return current
+        ? ok(current)
+        : error(404, 'destination_not_found', 'SES destination not found');
+    }
+    if (request.method === 'DELETE') {
+      state.sesDestinations.delete(name);
+      return { status: 204 };
+    }
+    if (request.method === 'PUT') {
+      const input = request.json as Partial<SesEventDestination>;
+      if (!input?.callback_url && !input?.queue) {
+        return error(
+          400,
+          'invalid_destination',
+          'Set a callback URL or queue.'
+        );
+      }
+      const now = fixtureTime(++state.sequence);
+      const destination: SesEventDestination = {
+        configuration_set: name,
+        callback_url: input.callback_url,
+        queue: input.queue,
+        raw_delivery: input.raw_delivery,
+        event_types: input.event_types ?? [],
+        created_at: current?.created_at ?? now,
+        updated_at: now,
+      };
+      state.sesDestinations.set(name, destination);
+      return ok(destination);
+    }
+  }
+  if (resource !== 'ses-events' || segments.length !== 1) return;
+  if (request.method === 'GET') {
+    const messageId = url.searchParams.get('message_id');
+    const items = state.sesEvents
+      .map(({ event }) => event)
+      .filter((event) => !messageId || event.message_id === messageId);
+    return ok(page(items, url));
+  }
+  if (request.method === 'POST') {
+    return simulateSesEvent(state, request.json as SimulateSesEventRequest);
+  }
+}
+
+function simulateSesEvent(
+  state: MockState,
+  input: SimulateSesEventRequest
+): MockResponse {
+  if (!input?.message_id || !input.event_type) {
+    return error(
+      400,
+      'invalid_event',
+      'A message ID and event type are required.'
+    );
+  }
+  const existing =
+    input.request_id &&
+    state.sesEvents.find(
+      ({ request }) => request.request_id === input.request_id
+    );
+  if (existing) {
+    return JSON.stringify(existing.request) === JSON.stringify(input)
+      ? ok(existing.event, 201)
+      : error(
+          400,
+          'request_conflict',
+          'This request ID already belongs to another event.'
+        );
+  }
+
+  const message = [...state.mail.values()]
+    .find((mailbox) => mailbox.has(input.message_id))
+    ?.get(input.message_id);
+  if (!message)
+    return error(
+      404,
+      'message_not_found',
+      'Message not found',
+      input.message_id
+    );
+  if (message.source_protocol !== 'ses')
+    return error(400, 'invalid_message', 'Select an SES message.');
+
+  const destination = state.sesDestinations.get(
+    message.configuration_set_name ?? ''
+  );
+  const subscribed =
+    destination &&
+    (destination.event_types.length === 0 ||
+      destination.event_types.includes(input.event_type));
+  const created_at = fixtureTime(++state.sequence);
+  const record = {
+    eventType: input.event_type,
+    mail: {
+      messageId: message.message_id,
+      source: message.from.email,
+      destination: [message.mailbox],
+    },
+  };
+  const notification = {
+    Type: 'Notification',
+    Message: JSON.stringify(record),
+  };
+  const event: SesEventRecord = {
+    event_id: `event-${state.sequence}`,
+    request_id: input.request_id,
+    message_id: message.message_id,
+    event_type: input.event_type,
+    state: 'completed',
+    created_at,
+    record,
+    notification,
+  };
+  if (subscribed && destination.callback_url) {
+    event.callback = {
+      url: destination.callback_url,
+      request_headers: jsonHeaders,
+      request_body: JSON.stringify(notification),
+      state: 'failed',
+      error: 'Mock mode does not make callback requests',
+      attempted_at: created_at,
+    };
+  }
+  state.sesEvents.push({ request: input, event });
+  const delivery: Partial<
+    Record<
+      SimulateSesEventRequest['event_type'],
+      MockMailMessage['delivery_state']
+    >
+  > = {
+    Delivery: 'delivered',
+    Bounce: 'bounced',
+    Reject: 'rejected',
+    'Rendering Failure': 'rejected',
+  };
+  const status = delivery[input.event_type];
+  if (status) {
+    message.delivery_state = status;
+    message.delivery_detail = `SES ${input.event_type} event`;
+  }
+  return ok(event, 201);
+}
+
 function handleTexts(
   request: MockRequest,
   state: MockState,
@@ -456,6 +615,14 @@ function handleTexts(
     }
     const peer = segments[1];
     const messages = state.texts.get(peer);
+    if (
+      segments[2] === 'messages' &&
+      segments.length === 3 &&
+      request.method === 'GET' &&
+      !messages
+    ) {
+      return ok(page([], url));
+    }
     if (!messages)
       return error(
         404,
@@ -484,10 +651,9 @@ function handleTexts(
     if (segments.length === 4) {
       if (request.method === 'GET') return ok(item);
       if (request.method === 'DELETE') {
-        state.texts.set(
-          peer,
-          messages.filter((message) => message !== item)
-        );
+        const remaining = messages.filter((message) => message !== item);
+        if (remaining.length > 0) state.texts.set(peer, remaining);
+        else state.texts.delete(peer);
         return truth();
       }
     }
@@ -554,7 +720,7 @@ function handleTexts(
     const media = (input.media ?? []).map((entry, index) => {
       const mediaId = `media-${id}-${index + 1}`;
       const content = Uint8Array.from(atob(entry.content_base64), (char) =>
-        char.charCodeAt(0)
+        char.codePointAt(0)!
       );
       mediaBytes.set(mediaId, content);
       return {
@@ -591,7 +757,7 @@ function handleTexts(
       provider_message_id: `${input.provider}-${id}`,
       provider: input.provider,
       direction: 'inbound',
-      channel: media.length ? 'mms' : 'sms',
+      channel: media.length > 0 ? 'mms' : 'sms',
       from: input.from,
       to: input.to,
       body: input.body,
@@ -679,7 +845,7 @@ export function dispatchMockRequest(
     .slice('/admin/v1/'.length)
     .split('/')
     .filter(Boolean)
-    .map(decodeURIComponent);
+    .map((segment) => decodeURIComponent(segment));
   if (segments[0] === 'auth') {
     if (segments[1] === 'login' && method === 'POST') {
       const input = request.json as
@@ -724,6 +890,7 @@ export function dispatchMockRequest(
   return (
     handleBuckets(normalized, state, url, segments) ??
     handleMail(normalized, state, url, segments) ??
+    handleSes(normalized, state, url, segments) ??
     handleTexts(normalized, state, url, segments) ??
     error(
       404,

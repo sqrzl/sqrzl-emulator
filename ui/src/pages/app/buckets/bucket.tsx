@@ -1,4 +1,4 @@
-import { navigate } from '@askrjs/askr/router';
+import { Link } from '@askrjs/askr/router';
 import { ArrowLeftIcon, ArrowUpIcon } from '@askrjs/lucide';
 import { Button, Page, PageHeader } from '@askrjs/themes/components';
 import { BucketBreadcrumbs } from '@/features/buckets';
@@ -30,36 +30,24 @@ export default function Bucket({
       <PageHeader
         data-sqrzl-slot="storage-page-header"
         title={locationLabel}
-        description={
-          normalizedPrefix
-            ? 'First-level folders and blobs in this path.'
-            : 'First-level folders and blobs in this bucket.'
-        }
         actions={
           <>
-            <Button
-              variant="secondary"
-              onPress={() => navigate(adminBucketsPath())}
-            >
-              <ArrowLeftIcon aria-hidden="true" />
-              Back to buckets
+            <Button variant="secondary" asChild>
+              {normalizedPrefix ? (
+                <Link
+                  href={bucketFolderPath(
+                    bucketName,
+                    parentStoragePathPrefix(normalizedPrefix)
+                  )}
+                >
+                  <ArrowUpIcon aria-hidden="true" /> Up one level
+                </Link>
+              ) : (
+                <Link href={adminBucketsPath()}>
+                  <ArrowLeftIcon aria-hidden="true" /> Back to buckets
+                </Link>
+              )}
             </Button>
-            {normalizedPrefix ? (
-              <Button
-                variant="secondary"
-                onPress={() =>
-                  navigate(
-                    bucketFolderPath(
-                      bucketName,
-                      parentStoragePathPrefix(normalizedPrefix)
-                    )
-                  )
-                }
-              >
-                <ArrowUpIcon aria-hidden="true" />
-                Up one level
-              </Button>
-            ) : null}
             <BlobModal bucketName={bucketName} pathPrefix={normalizedPrefix} />
           </>
         }

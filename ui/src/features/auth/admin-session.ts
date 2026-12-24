@@ -95,7 +95,7 @@ export function unwrapProtectedResponse<T>(response: FetchResponse<T>): T {
       !isDevAuthBypassed() &&
       isUnauthorized(error) &&
       typeof window !== 'undefined' &&
-      /^\/admin(?:\/|$)/.test(window.location.pathname)
+      /^\/admin(?:\/|$)/u.test(window.location.pathname)
     ) {
       const next = currentLocationFromWindow();
       navigate(`/auth?next=${encodeURIComponent(next)}`, {
@@ -105,6 +105,18 @@ export function unwrapProtectedResponse<T>(response: FetchResponse<T>): T {
 
     throw error;
   }
+}
+
+// The fetch client decodes text and JSON responses even for binary download operations.
+export function unwrapProtectedDownload(response: FetchResponse<Blob>): Blob {
+  const content: unknown = unwrapProtectedResponse(response);
+  if (content instanceof Blob) return content;
+
+  const type =
+    response.headers.get('content-type') ?? 'application/octet-stream';
+  const body =
+    typeof content === 'string' ? content : JSON.stringify(content ?? '');
+  return new Blob([body], { type });
 }
 
 export async function resolveAdminSession({

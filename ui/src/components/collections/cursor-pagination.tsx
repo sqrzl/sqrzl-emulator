@@ -13,13 +13,7 @@ export default function CursorPagination({
   onPrevious: () => void;
 }) {
   return (
-    <Block
-      direction="row"
-      justify="end"
-      align="center"
-      gap="xs"
-      style={{ flexWrap: 'wrap' }}
-    >
+    <Block direction="row" justify="end" align="center" gap="xs" wrap>
       <ButtonGroup orientation="horizontal">
         <Button
           variant="secondary"

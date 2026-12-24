@@ -88,7 +88,7 @@ export default function BucketModal() {
           <DialogContent>
             <Block direction="column" gap="md">
               <DialogHeader title="Add bucket">
-                <p>Create a bucket in the emulator.</p>
+                <p>Use a unique name for this bucket.</p>
               </DialogHeader>
               <DialogForm onSubmit={(event) => void submit(event)}>
                 <Field>
@@ -96,6 +96,8 @@ export default function BucketModal() {
                   <Input
                     id="bucket-name"
                     name="bucket-name"
+                    autoComplete="off"
+                    spellCheck={false}
                     disabled={create.pending}
                     ref={(node: HTMLInputElement | null) => {
                       bucketInput = node;
@@ -112,7 +114,7 @@ export default function BucketModal() {
                     </Button>
                   </DialogClose>
                   <Button type="submit" disabled={create.pending}>
-                    {create.pending ? 'Creating...' : 'Create bucket'}
+                    {create.pending ? 'Creating…' : 'Create bucket'}
                   </Button>
                 </DialogFooter>
               </DialogForm>

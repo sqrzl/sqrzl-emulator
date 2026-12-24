@@ -7,6 +7,9 @@ import type {
   MultipartUpload,
   ObjectMetadata,
   ObjectVersionInfo,
+  SesEventDestination,
+  SesEventRecord,
+  SimulateSesEventRequest,
   TextDestination,
   TextMessageDetail,
 } from '@/adapters/api.g';
@@ -57,5 +60,7 @@ export type MockState = {
   mail: Map<string, Map<string, MockMailMessage>>;
   texts: Map<string, MockTextMessage[]>;
   destinations: Map<string, TextDestination>;
+  sesDestinations: Map<string, SesEventDestination>;
+  sesEvents: Array<{ request: SimulateSesEventRequest; event: SesEventRecord }>;
   sequence: number;
 };
