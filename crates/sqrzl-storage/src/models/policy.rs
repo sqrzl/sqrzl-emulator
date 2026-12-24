@@ -237,13 +237,9 @@ impl Authorizer {
                 context.principal == *id
             }
             Grantee::Group { uri } => {
-                if uri == "http://acs.amazonaws.com/groups/global/AllUsers" {
-                    true // Anyone
-                } else if uri == "http://acs.amazonaws.com/groups/global/AuthenticatedUsers" {
-                    context.is_authenticated
-                } else {
-                    false
-                }
+                uri == "http://acs.amazonaws.com/groups/global/AllUsers"
+                    || (uri == "http://acs.amazonaws.com/groups/global/AuthenticatedUsers"
+                        && context.is_authenticated)
             }
         };
 

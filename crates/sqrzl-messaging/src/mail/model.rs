@@ -87,26 +87,6 @@ mod attachment_content {
     }
 }
 
-#[cfg(test)]
-mod attachment_tests {
-    use super::Attachment;
-
-    #[test]
-    fn should_preserve_bytes_when_reading_a_legacy_attachment() {
-        // Arrange a capture made before attachments were stored as base64.
-        let old = r#"{"filename":"capture.bin","content_type":"application/octet-stream","content":[0,127,255]}"#;
-
-        // Act by reopening the original and compact representations.
-        let attachment: Attachment = serde_json::from_str(old).unwrap();
-        let compact = serde_json::to_string(&attachment).unwrap();
-        let reopened: Attachment = serde_json::from_str(&compact).unwrap();
-
-        // Assert the persisted content stays intact.
-        assert!(compact.contains(r#""content":"AH//""#));
-        assert_eq!(reopened.content, [0, 127, 255]);
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryState {
@@ -256,4 +236,24 @@ pub struct MailboxInfo {
     pub message_count: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_received_at: Option<DateTime<Utc>>,
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::Attachment;
+
+    #[test]
+    fn should_preserve_bytes_when_reading_a_legacy_attachment() {
+        // Arrange a capture made before attachments were stored as base64.
+        let old = r#"{"filename":"capture.bin","content_type":"application/octet-stream","content":[0,127,255]}"#;
+
+        // Act by reopening the original and compact representations.
+        let attachment: Attachment = serde_json::from_str(old).unwrap();
+        let compact = serde_json::to_string(&attachment).unwrap();
+        let reopened: Attachment = serde_json::from_str(&compact).unwrap();
+
+        // Assert the persisted content stays intact.
+        assert!(compact.contains(r#""content":"AH//""#));
+        assert_eq!(reopened.content, [0, 127, 255]);
+    }
 }
