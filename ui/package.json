@@ -16,7 +16,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@askrjs/askr": "0.9.0",
+    "@askrjs/askr": "0.9.1",
     "@askrjs/auth": "0.9.0",
     "@askrjs/charts": "0.9.0",
     "@askrjs/lucide": "0.9.0",
