@@ -19,7 +19,7 @@
     "@askrjs/askr": "0.9.0",
     "@askrjs/auth": "0.9.0",
     "@askrjs/charts": "0.9.0",
-    "@askrjs/lucide": "0.9.0",
+    "@askrjs/lucide": "0.9.1",
     "@askrjs/themes": "0.9.0",
     "@askrjs/ui": "0.9.0",
     "@fgrzl/fetch": "^2.0.0"
